@@ -104,7 +104,8 @@ data class NoteItem(
     val title: String,
     val body: String,
     val dateKey: String,
-    val reminderAt: Long
+    val reminderAt: Long,
+    val done: Boolean = false
 )
 
 object NotesStore {
@@ -125,7 +126,8 @@ object NotesStore {
                             title = o.optString("title"),
                             body = o.optString("body"),
                             dateKey = o.optString("dateKey"),
-                            reminderAt = o.optLong("reminderAt")
+                            reminderAt = o.optLong("reminderAt"),
+                            done = o.optBoolean("done", false)
                         )
                     )
                 }
@@ -145,6 +147,7 @@ object NotesStore {
                     put("body", note.body)
                     put("dateKey", note.dateKey)
                     put("reminderAt", note.reminderAt)
+                    put("done", note.done)
                 }
             )
         }
@@ -260,4 +263,33 @@ fun dailyFalIndex(dateKey: String, count: Int): Int {
         hash *= 1099511628211L // FNV prime
     }
     return ((hash % count) + count).toInt() % count
+}
+
+
+// ---- Localized name tables (verbatim from web js/i18n-data.js) ----
+val jalaliMonthNamesEn = listOf("Farvardin","Ordibehesht","Khordad","Tir","Mordad","Shahrivar","Mehr","Aban","Azar","Dey","Bahman","Esfand")
+val kurdishMonthNamesEn = listOf("Xakelêwe","Gullan","Cozerdan","Pûşper","Gelawêj","Xermanan","Rezber","Gelarêzan","Sermawez","Befranbar","Rêbendan","Reşeme")
+val gregorianMonthNamesEn = listOf("January","February","March","April","May","June","July","August","September","October","November","December")
+val weekdaySatFa = listOf("شنبه","یکشنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنج‌شنبه","جمعه")
+val weekdaySatKu = listOf("شەممە","یەکشەممە","دووشەممە","سێشەممە","چوارشەممە","پێنجشەممە","هەینی")
+val weekdaySatEn = listOf("Saturday","Sunday","Monday","Tuesday","Wednesday","Thursday","Friday")
+val weekdayShortFa = listOf("ش","ی","د","س","چ","پ","ج")
+val weekdayShortKu = listOf("ش","ی","د","س","چ","پ","هـ")
+val weekdayShortEn = listOf("Sat","Sun","Mon","Tue","Wed","Thu","Fri")
+val zodiacKu = listOf("بەرخ","گا","دووانە","قرژاڵ","شێر","کچ","تەرازوو","دووپشک","کەوان","بزن","دۆڵچە","ماسی")
+val zodiacEn = listOf("Aries","Taurus","Gemini","Cancer","Leo","Virgo","Libra","Scorpio","Sagittarius","Capricorn","Aquarius","Pisces")
+
+fun jalaliMonth(lang: String, m: Int) = when (lang) { "ku" -> KurdishCalendar.monthNamesFa[m-1]; "en" -> jalaliMonthNamesEn[m-1]; else -> jalaliMonthNames[m-1] }
+fun kurdishMonth(lang: String, m: Int) = if (lang == "en") kurdishMonthNamesEn[m-1] else KurdishCalendar.monthNamesFa[m-1]
+fun gregorianMonth(lang: String, m: Int) = if (lang == "en") gregorianMonthNamesEn[m-1] else gregorianMonthNamesFa[m-1]
+fun weekdaySat(lang: String) = when (lang) { "ku" -> weekdaySatKu; "en" -> weekdaySatEn; else -> weekdaySatFa }
+fun weekdayShort(lang: String) = when (lang) { "ku" -> weekdayShortKu; "en" -> weekdayShortEn; else -> weekdayShortFa }
+fun zodiacName(lang: String, m: Int) = when (lang) { "ku" -> zodiacKu[m-1]; "en" -> zodiacEn[m-1]; else -> zodiacFa[m-1] }
+/** Digits per language: fa/ku Persian digits, en Latin (web fa() behavior). */
+fun locDigits(lang: String, s: String) = if (lang == "en") s else faDigits(s)
+fun locNum(lang: String, n: Number): String {
+    val fa = faNum(n)
+    if (lang != "en") return fa
+    val map = mapOf('۰' to '0','۱' to '1','۲' to '2','۳' to '3','۴' to '4','۵' to '5','۶' to '6','۷' to '7','۸' to '8','۹' to '9','٬' to ',','٫' to '.')
+    return fa.map { map[it] ?: it }.joinToString("")
 }

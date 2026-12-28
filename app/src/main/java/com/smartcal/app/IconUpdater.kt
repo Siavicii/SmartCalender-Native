@@ -78,7 +78,8 @@ object IconUpdater {
             .apply()
         if (enabled) {
             try { scheduleNextMidnight(context) } catch (_: Exception) {}
-        }
+            refreshStatusDateNotificationIfEnabled(context)
+        } else cancelStatusDateNotification(context)
     }
 
     fun setStatusNotifCalendars(context: Context, calsCsv: String?) {
@@ -158,49 +159,45 @@ object IconUpdater {
             val rawLastAlias = prefs.getString(KEY_LAST_ALIAS, DEFAULT_ALIAS) ?: DEFAULT_ALIAS
             val lastAlias = if (VALID_ALIASES.contains(rawLastAlias)) rawLastAlias else DEFAULT_ALIAS
 
-            if (rawLastAlias != targetAlias) {
-                val pm = context.packageManager
-                val pkg = context.packageName
-
-                try {
-                    pm.setComponentEnabledSetting(
-                        ComponentName(pkg, "$pkg$targetAlias"),
-                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                        PackageManager.DONT_KILL_APP
-                    )
-                } catch (_: Exception) {}
-
-                if (lastAlias != targetAlias) {
-                    try {
-                        pm.setComponentEnabledSetting(
-                            ComponentName(pkg, "$pkg$lastAlias"),
-                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                            PackageManager.DONT_KILL_APP
-                        )
-                    } catch (_: Exception) {}
-                }
-
-                if (lastAlias != DEFAULT_ALIAS && targetAlias != DEFAULT_ALIAS) {
-                    try {
-                        pm.setComponentEnabledSetting(
-                            ComponentName(pkg, "$pkg$DEFAULT_ALIAS"),
-                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                            PackageManager.DONT_KILL_APP
-                        )
-                    } catch (_: Exception) {}
-                }
-
-                prefs.edit().putString(KEY_LAST_ALIAS, targetAlias).apply()
+            // BUG FIX v1.2.0: alias class names live in manifest namespace
+            // (com.smartcal.app.D7), not under applicationId
+            // (com.smartcal.app.nativeproto) — old ComponentName pointed at a
+            // non-existent component, so the dynamic icon never changed.
+            val pm = context.packageManager
+            val pkg = context.packageName
+            fun aliasComponent(alias: String) = ComponentName(pkg, "com.smartcal.app$alias")
+            fun isEnabled(alias: String): Boolean = try {
+                val state = pm.getComponentEnabledSetting(aliasComponent(alias))
+                state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                    (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && alias == DEFAULT_ALIAS)
+            } catch (_: Exception) { false }
+            if (!isEnabled(targetAlias)) {
+                try { pm.setComponentEnabledSetting(aliasComponent(targetAlias),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP) } catch (_: Exception) {}
             }
+            for (alias in VALID_ALIASES) {
+                if (alias != targetAlias && isEnabled(alias)) {
+                    try { pm.setComponentEnabledSetting(aliasComponent(alias),
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) } catch (_: Exception) {}
+                }
+            }
+            if (rawLastAlias != targetAlias) prefs.edit().putString(KEY_LAST_ALIAS, targetAlias).apply()
             scheduleNextMidnight(context)
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
+    fun isStatusNotifEnabled(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_STATUS_NOTIF_ENABLED, true)
+
+    fun cancelStatusDateNotification(context: Context) {
+        try { (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(STATUS_NOTIF_ID) } catch (_: Exception) {}
+    }
+
     fun refreshStatusDateNotificationIfEnabled(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(KEY_STATUS_NOTIF_ENABLED, false)) return
+        if (!prefs.getBoolean(KEY_STATUS_NOTIF_ENABLED, true)) return
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)

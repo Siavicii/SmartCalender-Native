@@ -259,109 +259,198 @@ fun searchCity(q: String): List<CityResult> {
 // ---------------------------------------------------------------------------
 
 data class MarketItem(
-    val label: String,
+    val label: String,          // fa label (web market.js n)
     val value: String,
-    val change: String
+    val change: String,
+    val cat: String = "fx",     // "gold" | "fx" (web payload gold[]/fx[])
+    val labelKu: String = label,
+    val labelEn: String = label,
+    val price: Double = 0.0
 )
 
+data class MarketResult(val items: List<MarketItem>, val sourceFa: String, val sourceKu: String, val sourceEn: String, val live: Boolean)
+
 /**
- * Live market items from the same real endpoints as the web version:
- * Nobitex (tether/BTC/ETH in تومان), gold-api (gold/silver ounce in USD) and
- * open.er-api (EUR/GBP/AED, converted to تومان via the tether price when
- * available, like the web version). Each source is isolated in try/catch —
- * whatever succeeded is returned, possibly an empty list.
- * Blocking — call from Dispatchers.IO.
+ * Port of web js/market.js fetchMarket() (Siavicii/SmartCalender-Android):
+ * TGJU live (call5/call4 via SmartCal proxy + direct) -> Nobitex usdt/paxg ->
+ * Wallex -> Tetherland -> open.er-api + gold-api XAU/XAG -> baseline fallback.
+ * Same keys, thresholds, derivations (g18 from ounce, coins from g18) and
+ * labels as the web version. Blocking — call from Dispatchers.IO.
  */
-fun fetchMarket(): List<MarketItem> {
-    val items = mutableListOf<MarketItem>()
-    var usdtToman: Double? = null
+private const val SMARTCAL_PROXY = "https://smartcal-proxy.siavash-hesami.workers.dev"
 
-    // 1) Nobitex: prices are in rials (rls); تومان = rials / 10.
-    try {
-        val body = NativeNet.get(
-            "https://api.nobitex.ir/market/stats" +
-                "?srcCurrency=usdt,btc,eth&dstCurrency=rls"
-        )
-        if (body != null) {
-            val stats = JSONObject(body).optJSONObject("stats")
-            if (stats != null) {
-                val rows = listOf(
-                    Triple("usdt-rls", "دلار (تتر)", true),
-                    Triple("btc-rls", "بیت‌کوین", false),
-                    Triple("eth-rls", "اتریوم", false)
-                )
-                for ((key, label, isUsdt) in rows) {
-                    val entry = stats.optJSONObject(key) ?: continue
-                    val latestRials = entry.optDouble("latest", Double.NaN)
-                    if (latestRials.isNaN() || latestRials <= 0.0) continue
-                    val toman = latestRials / 10.0
-                    if (isUsdt) usdtToman = toman
-                    items += MarketItem(
-                        label = label,
-                        value = "${formatGrouped(toman)} تومان",
-                        change = formatChange(entry.optDouble("dayChange", Double.NaN))
-                    )
-                }
-            }
-        }
-    } catch (e: Exception) {
-        // Source failed; keep whatever other sources return.
+private fun getViaProxy(target: String): String? {
+    NativeNet.get(target)?.takeIf { it.length > 150 }?.let { return it }
+    val enc = URLEncoder.encode(target, StandardCharsets.UTF_8.name())
+    return NativeNet.get("$SMARTCAL_PROXY/?url=$enc")?.takeIf { it.length > 150 }
+}
+
+private data class TgjuNode(val p: Double, val dp: Double)
+
+private fun parseTgjuNode(node: JSONObject?, divBy10: Boolean = true): TgjuNode {
+    if (node == null) return TgjuNode(0.0, 0.0)
+    fun clean(v: Any?): Double {
+        var str = v?.toString() ?: "0"
+        val fa = "۰۱۲۳۴۵۶۷۸۹"; val ar = "٠١٢٣٤٥٦٧٨٩"
+        str = str.map { c -> when { c in fa -> '0' + fa.indexOf(c); c in ar -> '0' + ar.indexOf(c); else -> c } }.joinToString("")
+            .replace(Regex("[,%\\s٪]"), "")
+        return str.toDoubleOrNull() ?: 0.0
     }
+    val rawP = clean(node.opt("p"))
+    val p = if (divBy10) Math.round(rawP / 10).toDouble() else Math.round(rawP).toDouble()
+    var rawDp = clean(node.opt("dp"))
+    val dt = node.optString("dt").lowercase()
+    if (rawDp == 0.0 && rawP > 0) {
+        val rawD = Math.abs(clean(node.opt("d")))
+        if (rawD > 0) {
+            val prevP = if (dt == "low") rawP + rawD else rawP - rawD
+            if (prevP > 0) rawDp = rawD / prevP * 100
+        }
+    }
+    val dp = when { rawDp == 0.0 -> 0.0; dt == "low" -> -Math.abs(rawDp); dt == "high" -> Math.abs(rawDp); else -> rawDp }
+    return TgjuNode(p, Math.round(dp * 100) / 100.0)
+}
 
-    // 2) Gold / silver ounce (USD).
-    for ((symbol, label) in listOf("XAU" to "طلای جهانی (اونس)", "XAG" to "نقره جهانی (اونس)")) {
+fun fetchMarketFull(): MarketResult {
+    // LATEST_MARKET_BASELINE from web market.js (last-resort only)
+    val bUsd = 268500.0; val bOunce = 3862.0
+    val bust = System.currentTimeMillis().toString()
+
+    // 1) TGJU live (web fetchTgjuLive)
+    var tg: Map<String, TgjuNode>? = null
+    for (host in listOf("call5", "call4")) {
         try {
-            val body = NativeNet.get("https://api.gold-api.com/price/$symbol") ?: continue
-            val json = JSONObject(body)
-            val price = json.optDouble("price", Double.NaN)
-            if (price.isNaN() || price <= 0.0) continue
-            val change = json.optDouble("changePercent", Double.NaN)
-                .takeUnless { it.isNaN() }
-                ?: json.optDouble("chp", Double.NaN)
-            items += MarketItem(
-                label = label,
-                value = "$" + formatGrouped(price, decimals = 2),
-                change = formatChange(change)
-            )
-        } catch (e: Exception) {
-            // Skip this metal only.
-        }
-    }
-
-    // 3) FX rates per 1 USD. With a tether (dollar) price we can express
-    //    EUR/GBP/AED in تومان exactly like the web version; otherwise fall
-    //    back to showing the raw rate so the source still contributes.
-    try {
-        val body = NativeNet.get("https://open.er-api.com/v6/latest/USD")
-        if (body != null) {
-            val rates = JSONObject(body).optJSONObject("rates")
-            if (rates != null) {
-                val fxRows = listOf("EUR" to "یورو", "GBP" to "پوند", "AED" to "درهم امارات")
-                for ((code, label) in fxRows) {
-                    val rate = rates.optDouble(code, Double.NaN)
-                    if (rate.isNaN() || rate <= 0.0) continue
-                    val base = usdtToman
-                    items += if (base != null) {
-                        MarketItem(
-                            label = label,
-                            value = "${formatGrouped(base / rate)} تومان",
-                            change = ""
-                        )
-                    } else {
-                        MarketItem(
-                            label = "$label/دلار",
-                            value = String.format(Locale.US, "%.4f", rate),
-                            change = ""
-                        )
-                    }
-                }
+            val txt = getViaProxy("https://$host.tgju.org/ajax.json?_=$bust") ?: continue
+            val c = JSONObject(txt).optJSONObject("current") ?: continue
+            val usd = parseTgjuNode(c.optJSONObject("price_dollar_rl"))
+            val g18 = parseTgjuNode(c.optJSONObject("geram18"))
+            if (usd.p >= 50000 && g18.p >= 3000000) {
+                tg = mapOf(
+                    "usd" to usd, "g18" to g18,
+                    "eur" to parseTgjuNode(c.optJSONObject("price_eur")),
+                    "gbp" to parseTgjuNode(c.optJSONObject("price_gbp")),
+                    "aed" to parseTgjuNode(c.optJSONObject("price_aed")),
+                    "tryP" to parseTgjuNode(c.optJSONObject("price_try")),
+                    "cad" to parseTgjuNode(c.optJSONObject("price_cad")),
+                    "g24" to parseTgjuNode(c.optJSONObject("geram24")),
+                    "emami" to parseTgjuNode(c.optJSONObject("sekee")),
+                    "nim" to parseTgjuNode(c.optJSONObject("nim")),
+                    "rob" to parseTgjuNode(c.optJSONObject("rob")),
+                    "ounce" to parseTgjuNode(c.optJSONObject("ons"), false),
+                    "silver_g" to parseTgjuNode(c.optJSONObject("silver_999"))
+                )
+                break
             }
-        }
-    } catch (e: Exception) {
-        // Source failed; return whatever succeeded above.
+        } catch (_: Exception) {}
     }
 
-    return items
+    // 2) Iranian crypto USDT (web fetchCryptoIrStats): Nobitex -> Wallex -> Tetherland
+    var usdtToman: Double? = null; var usdtChg: Double? = null; var paxgChg: Double? = null
+    try {
+        val txt = getViaProxy("https://api.nobitex.ir/market/stats?srcCurrency=usdt,paxg&dstCurrency=rls&_t=$bust")
+        val stats = txt?.let { JSONObject(it).optJSONObject("stats") }
+        stats?.optJSONObject("usdt-rls")?.let {
+            val p = Math.round(it.optDouble("latest", 0.0) / 10).toDouble()
+            if (p in 50000.0..900000.0) { usdtToman = p; usdtChg = it.optDouble("dayChange", Double.NaN).takeUnless { d -> d.isNaN() } }
+        }
+        stats?.optJSONObject("paxg-rls")?.let { paxgChg = it.optDouble("dayChange", Double.NaN).takeUnless { d -> d.isNaN() } }
+    } catch (_: Exception) {}
+    if (usdtToman == null) try {
+        val txt = getViaProxy("https://api.wallex.ir/v1/markets")
+        val u = txt?.let { JSONObject(it).optJSONObject("result")?.optJSONObject("symbols")?.optJSONObject("USDTTMN")?.optJSONObject("stats") }
+        val p = u?.optString("lastPrice")?.toDoubleOrNull()?.let { Math.round(it).toDouble() }
+        if (p != null && p in 50000.0..900000.0) { usdtToman = p; usdtChg = u.optString("24h_ch").toDoubleOrNull() }
+    } catch (_: Exception) {}
+    if (usdtToman == null) try {
+        val txt = getViaProxy("https://api.tetherland.com/currencies")
+        val u = txt?.let { JSONObject(it).optJSONObject("data")?.optJSONObject("currencies")?.optJSONObject("USDT") }
+        val p = u?.optDouble("price", 0.0)?.let { Math.round(it).toDouble() }
+        if (p != null && p in 50000.0..900000.0) { usdtToman = p; usdtChg = u.optDouble("diff24d", Double.NaN).takeUnless { d -> d.isNaN() } }
+    } catch (_: Exception) {}
+
+    // 3) Global FX + gold/silver ounce (web fetchGlobalFxAndGold)
+    var ratioEur = 295400.0 / 268500; var ratioGbp = 351200.0 / 268500
+    var ratioAed = 73150.0 / 268500; var ratioTry = 5365.0 / 268500; var ratioCad = 192100.0 / 268500
+    var fxUpdated = false; var ounceGlobal: Double? = null; var silverOz: Double? = null
+    try {
+        val rates = NativeNet.get("https://open.er-api.com/v6/latest/USD")?.let { JSONObject(it).optJSONObject("rates") }
+        if (rates != null) {
+            fun inv(k: String): Double? = rates.optDouble(k, 0.0).takeIf { it > 0 }?.let { 1.0 / it }
+            inv("EUR")?.let { ratioEur = it }; inv("GBP")?.let { ratioGbp = it }
+            inv("AED")?.let { ratioAed = it }; inv("TRY")?.let { ratioTry = it }
+            inv("CAD")?.let { ratioCad = it }; fxUpdated = true
+        }
+    } catch (_: Exception) {}
+    try {
+        val price = NativeNet.get("https://api.gold-api.com/price/XAU")?.let { JSONObject(it).optDouble("price", 0.0) }
+        if (price != null && price > 1800) ounceGlobal = Math.round(price).toDouble()
+    } catch (_: Exception) {}
+    try {
+        val price = NativeNet.get("https://api.gold-api.com/price/XAG")?.let { JSONObject(it).optDouble("price", 0.0) }
+        if (price != null && price > 10) silverOz = Math.round(price * 100) / 100.0
+    } catch (_: Exception) {}
+
+    // 4) Compose payload exactly like web fetchMarket()
+    val live: Boolean
+    val srcFa: String; val srcKu: String; val srcEn: String
+    val usdPrice: Double
+    when {
+        tg != null && tg["usd"]!!.p >= 50000 -> { usdPrice = tg["usd"]!!.p; live = true; srcFa = "TGJU زنده"; srcKu = "TGJU زیندوو"; srcEn = "TGJU live" }
+        usdtToman != null -> { usdPrice = usdtToman!!; live = true; srcFa = "بازار لحظه‌ای تتر / تومان"; srcKu = "بازاڕی تێتەر"; srcEn = "USDT/Toman market" }
+        else -> { usdPrice = bUsd; live = false
+            srcFa = if (fxUpdated) "نرخ جهانی + آخرین نرخ آزاد" else "آخرین نرخ ثبت‌شده"
+            srcKu = "دوایین نرخی تۆمارکراو"; srcEn = "Last recorded rates" }
+    }
+    val ouncePrice = tg?.get("ounce")?.p?.takeIf { it >= 1800 } ?: ounceGlobal ?: bOunce
+    val calcG18 = Math.round((ouncePrice / 31.1035) * 0.75 * usdPrice * 0.992 / 100) * 100.0
+    val g18Price = tg?.get("g18")?.p?.takeIf { it >= 3000000 } ?: calcG18
+    val g24Price = tg?.get("g24")?.p?.takeIf { it >= 4000000 } ?: Math.round(g18Price * 24 / 18 / 100) * 100.0
+    val emamiPrice = tg?.get("emami")?.p?.takeIf { it >= 30000000 } ?: Math.round(g18Price * 10.18 / 10000) * 10000.0
+    val nimPrice = tg?.get("nim")?.p?.takeIf { it >= 15000000 } ?: Math.round(emamiPrice * 0.525 / 10000) * 10000.0
+    val robPrice = tg?.get("rob")?.p?.takeIf { it >= 8000000 } ?: Math.round(emamiPrice * 0.286 / 10000) * 10000.0
+    fun fxPrice(key: String, ratio: Double, roundTo: Double): Double =
+        tg?.get(key)?.p?.takeIf { it >= 1000 } ?: Math.round(usdPrice * ratio / roundTo) * roundTo
+    fun chg(key: String, fallback: Double?): String {
+        val dp = tg?.get(key)?.dp
+        return formatChange(if (dp != null && dp != 0.0) dp else fallback ?: Double.NaN)
+    }
+    fun toman(v: Double) = "${formatGrouped(v)} تومان"
+    val items = mutableListOf(
+        MarketItem("طلای ۱۸ عیار (هر گرم)", toman(g18Price), chg("g18", paxgChg), "gold", "زێڕی ١٨ عەیار (گرام)", "18K gold (gram)", g18Price),
+        MarketItem("طلای ۲۴ عیار (هر گرم)", toman(g24Price), chg("g24", tg?.get("g18")?.dp ?: paxgChg), "gold", "زێڕی ٢٤ عەیار (گرام)", "24K gold (gram)", g24Price),
+        MarketItem("سکه امامی (تمام)", toman(emamiPrice), chg("emami", null), "gold", "سکەی ئیمامی", "Emami coin", emamiPrice),
+        MarketItem("نیم‌سکه بهار آزادی", toman(nimPrice), chg("nim", null), "gold", "نیو سکە", "Half coin", nimPrice),
+        MarketItem("ربع‌سکه بهار آزادی", toman(robPrice), chg("rob", null), "gold", "چارەکە سکە", "Quarter coin", robPrice),
+        MarketItem("انس جهانی طلا", "$" + formatGrouped(ouncePrice), chg("ounce", null), "gold", "ئۆنسی جیهانی زێڕ", "Gold ounce", ouncePrice)
+    )
+    tg?.get("silver_g")?.p?.takeIf { it > 0 }?.let {
+        items += MarketItem("نقره ۹۹۹ (هر گرم)", toman(it), chg("silver_g", null), "gold", "زیوی ٩٩٩ (گرام)", "Silver 999 (gram)", it)
+    }
+    silverOz?.let { items += MarketItem("انس جهانی نقره", "$" + formatGrouped(it, 2), "", "gold", "ئۆنسی جیهانی زیو", "Silver ounce", it) }
+    items += listOf(
+        MarketItem("دلار آمریکا (بازار آزاد)", toman(usdPrice), chg("usd", usdtChg), "fx", "دۆلاری ئەمریکا", "US dollar (free market)", usdPrice),
+        MarketItem("یورو اروپا (EUR)", toman(fxPrice("eur", ratioEur, 50.0)), chg("eur", null), "fx", "یۆرۆ (EUR)", "Euro (EUR)", fxPrice("eur", ratioEur, 50.0)),
+        MarketItem("پوند انگلیس (GBP)", toman(fxPrice("gbp", ratioGbp, 50.0)), chg("gbp", null), "fx", "پاوەند (GBP)", "Pound (GBP)", fxPrice("gbp", ratioGbp, 50.0)),
+        MarketItem("درهم امارات (AED)", toman(fxPrice("aed", ratioAed, 10.0)), chg("aed", null), "fx", "درهەم (AED)", "Dirham (AED)", fxPrice("aed", ratioAed, 10.0)),
+        MarketItem("لیر ترکیه (TRY)", toman(fxPrice("tryP", ratioTry, 5.0)), chg("tryP", null), "fx", "لیرەی تورکیا (TRY)", "Turkish lira (TRY)", fxPrice("tryP", ratioTry, 5.0)),
+        MarketItem("دلار کانادا (CAD)", toman(fxPrice("cad", ratioCad, 50.0)), chg("cad", null), "fx", "دۆلاری کەنەدا (CAD)", "Canadian dollar (CAD)", fxPrice("cad", ratioCad, 50.0))
+    )
+    return MarketResult(items, srcFa, srcKu, srcEn, live)
+}
+
+/** Back-compat wrapper. Blocking — call from Dispatchers.IO. */
+fun fetchMarket(): List<MarketItem> = fetchMarketFull().items
+
+/** Remote daily_fal.json refresh (web fal-bank.js syncRemoteDailyFal). */
+fun fetchDailyFalOnline(): String? {
+    for (url in listOf(
+        "https://cdn.jsdelivr.net/gh/Siavicii/SmartCalender-Android@main/daily_fal.json",
+        "https://raw.githubusercontent.com/Siavicii/SmartCalender-Android/main/daily_fal.json"
+    )) {
+        val body = NativeNet.get(url) ?: continue
+        try { if (JSONObject(body).optJSONObject("langs") != null) return body } catch (_: Exception) {}
+    }
+    return null
 }
 
 // ---------------------------------------------------------------------------
@@ -447,4 +536,20 @@ private fun formatGrouped(value: Double, decimals: Int = 0): String {
 private fun formatChange(change: Double): String {
     if (change.isNaN() || change.isInfinite()) return ""
     return String.format(Locale.US, "%+.2f%%", change)
+}
+
+
+fun weatherLabel(code: Int, lang: String): String = when (lang) {
+    "en" -> when (code) { 0 -> "Sunny"; 1 -> "Mostly clear"; 2 -> "Partly cloudy"; 3 -> "Cloudy"; 45, 48 -> "Fog";
+        51, 53, 55 -> "Drizzle"; 61 -> "Light rain"; 63 -> "Rain"; 65 -> "Heavy rain"; 71 -> "Light snow"; 73 -> "Snow";
+        75 -> "Heavy snow"; 80, 81, 82 -> "Showers"; 95, 96, 99 -> "Thunderstorm"; else -> "Unknown" }
+    "ku" -> when (code) { 0 -> "هەتاوی"; 1 -> "زۆربەی ڕوون"; 2 -> "کەمێک هەور"; 3 -> "هەور"; 45, 48 -> "تەم";
+        51, 53, 55 -> "نمەباران"; 61 -> "بارانی سووک"; 63 -> "باران"; 65 -> "بارانی قورس"; 71 -> "بەفری سووک"; 73 -> "بەفر";
+        75 -> "بەفری قورس"; 80, 81, 82 -> "ڕەشەبا"; 95, 96, 99 -> "هەورەبرووسکە"; else -> "نەناسراو" }
+    else -> weatherLabelFa(code)
+}
+fun aqiLabel(aqi: Int, lang: String): String = when (lang) {
+    "en" -> when { aqi < 0 -> "Unknown"; aqi <= 50 -> "Good"; aqi <= 100 -> "Moderate"; aqi <= 150 -> "Unhealthy for sensitive groups"; aqi <= 200 -> "Unhealthy"; aqi <= 300 -> "Very unhealthy"; else -> "Hazardous" }
+    "ku" -> when { aqi < 0 -> "نەناسراو"; aqi <= 50 -> "باش"; aqi <= 100 -> "مامناوەند"; aqi <= 150 -> "خراپ بۆ گرووپە هەستیارەکان"; aqi <= 200 -> "خراپ"; aqi <= 300 -> "زۆر خراپ"; else -> "مەترسیدار" }
+    else -> aqiLabelFa(aqi)
 }

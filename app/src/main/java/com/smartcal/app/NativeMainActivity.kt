@@ -129,11 +129,15 @@ class NativeMainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Exactly one launcher icon: swap enabled day-alias to today
-        try { IconUpdater.updateTodayIcon(this) } catch (_: Exception) {}
+        try { IconUpdater.updateTodayIcon(this); IconUpdater.refreshStatusDateNotificationIfEnabled(this) } catch (_: Exception) {}
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
         setContent { NativeApp() }
+    }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7) try { IconUpdater.refreshStatusDateNotificationIfEnabled(this) } catch (_: Exception) {}
     }
 }
 
@@ -149,6 +153,7 @@ class AppState(val ctx: Context) {
         np.edit().putString("lang", lang).putString("theme_mode", themeMode)
             .putString("ui_style", uiStyle).putString("font", fontName).apply()
         prefs.edit().putInt("font_scale", fontPct).apply()
+        try { IconUpdater.updatePreferencesAndIcon(ctx, null, lang) } catch (_: Exception) {}
     }
 }
 
@@ -176,7 +181,7 @@ fun NativeApp() {
             LocalDensity provides Density(LocalDensity.current.density, st.fontPct / 100f)
         ) {
             Box(Modifier.fillMaxSize().then(if (pal.bgBrush != null) Modifier.background(pal.bgBrush) else Modifier.background(pal.bg))) {
-                Box(Modifier.fillMaxSize().statusBarsPadding()) { WebShell(st, pal) }
+                Box(Modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.TopCenter) { Box(Modifier.fillMaxHeight().widthIn(max = 460.dp).fillMaxWidth()) { WebShell(st, pal) } }
             }
         }
     }
@@ -266,7 +271,7 @@ fun WebShell(st: AppState, pal: WebPalette) {
                 .clickable { tab = 0; goTodayTick++ }.padding(horizontal = 11.dp)
                 .semantics { contentDescription = tr(st.lang, "بازگشت به تاریخ امروز", "گەڕانەوە بۆ ئەمڕۆ", "Back to today") },
                 contentAlignment = Alignment.Center) {
-                Text("📅 ${tr(st.lang, "امروز", "ئەمڕۆ", "Today")} ${faNum(today.day)} ${jalaliMonthNames[today.month - 1]}",
+                Text("📅 ${tr(st.lang, "امروز", "ئەمڕۆ", "Today")} ${locNum(st.lang, today.day)} ${jalaliMonth(st.lang, today.month)}",
                     fontSize = 11.2.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri, maxLines = 1)
             }
             IBnt(pal, "🔍 ${tr(st.lang, "جستجو", "گەڕان", "Search")}", Modifier.weight(1f)) { sheet = "search" }
@@ -302,7 +307,7 @@ fun WebShell(st: AppState, pal: WebPalette) {
                                 Text(ico, fontSize = 17.sp)
                                 if (i == 3 && notesCount > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-4).dp)
                                     .clip(CircleShape).background(pal.hol).padding(horizontal = 4.dp)) {
-                                    Text(faNum(notesCount), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                    Text(locNum(st.lang, notesCount), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                                 }
                             }
                             Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (tab == i) pal.pri else pal.sec)
@@ -339,11 +344,11 @@ fun StyleSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
             FChip(pal, "۱. وزیرمتن (Vazirmatn)", st.fontName == "vazirmatn") { st.fontName = "vazirmatn"; st.save() }
             FChip(pal, "۲. شبنم (Shabnam)", st.fontName == "iransans") { st.fontName = "iransans"; st.save() }
         }
-        Text("${tr(st.lang, "اندازه فونت", "قەبارەی فۆنت", "Font size")}: ${faNum(st.fontPct)}٪", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
+        Text("${tr(st.lang, "اندازه فونت", "قەبارەی فۆنت", "Font size")}: ${locNum(st.lang, st.fontPct)}٪", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
         Slider(value = st.fontPct.toFloat(), onValueChange = { st.fontPct = NativeCalendarLogic.clampFontScalePct(it.toInt()); st.save() },
             valueRange = 90f..118f, steps = 27, colors = SliderDefaults.colors(thumbColor = pal.pri, activeTrackColor = pal.pri))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf(92, 100, 108, 116).forEach { p -> FChip(pal, faDigits("$p٪"), st.fontPct == p) { st.fontPct = p; st.save() } }
+            listOf(92, 100, 108, 116).forEach { p -> FChip(pal, locDigits(st.lang, "$p٪"), st.fontPct == p) { st.fontPct = p; st.save() } }
         }
         Text(tr(st.lang, "سبک طراحی", "ستایلی دیزاین", "UI style"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
         LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -372,7 +377,7 @@ fun SettingsSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
     WebSheet(pal, "⚙️ ${tr(st.lang, "تنظیمات، زبان و اعلان", "ڕێکخستن", "Settings")}", onClose) {
         Text("🌐 ${tr(st.lang, "زبان برنامه", "زمان", "Language")}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
         Seg(pal, listOf("🇮🇷 فارسی", "☀️ کوردی", "🇬🇧 English"), listOf("fa", "ku", "en").indexOf(st.lang)) { st.lang = listOf("fa", "ku", "en")[it]; st.save() }
-        Text("${tr(st.lang, "اندازه فونت", "قەبارەی فۆنت", "Font size")}: ${faNum(st.fontPct)}٪ — ${tr(st.lang, "نیتیو ذخیره می‌شود و بعد از بستن کامل هم می‌ماند", "دەمێنێتەوە", "saved natively")}",
+        Text("${tr(st.lang, "اندازه فونت", "قەبارەی فۆنت", "Font size")}: ${locNum(st.lang, st.fontPct)}٪ — ${tr(st.lang, "نیتیو ذخیره می‌شود و بعد از بستن کامل هم می‌ماند", "دەمێنێتەوە", "saved natively")}",
             fontSize = 12.sp, color = pal.sec)
         Slider(value = st.fontPct.toFloat(), onValueChange = { st.fontPct = NativeCalendarLogic.clampFontScalePct(it.toInt()); st.save() },
             valueRange = 90f..118f, steps = 27, colors = SliderDefaults.colors(thumbColor = pal.pri, activeTrackColor = pal.pri))
@@ -384,6 +389,19 @@ fun SettingsSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
             }
         }
         if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, color = pal.txt)
+        var statusNotif by remember { mutableStateOf(IconUpdater.isStatusNotifEnabled(ctx)) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("🔔 ${tr(st.lang, "تاریخ در نوار وضعیت", "ڕێکەوت لە شریتی سەرەوە", "Status Bar Date")}",
+                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+            Switch(checked = statusNotif, onCheckedChange = { v ->
+                statusNotif = v; IconUpdater.setStatusNotifEnabled(ctx, v)
+                if (v && Build.VERSION.SDK_INT >= 33 &&
+                    ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    (ctx as? android.app.Activity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+            }, colors = SwitchDefaults.colors(checkedThumbColor = pal.onPri, checkedTrackColor = pal.pri))
+        }
+        Text(if (statusNotif) tr(st.lang, "✅ فعال • آیکون تاریخ روز در نوار وضعیت بالای گوشی نمایش داده می‌شود", "✅ چالاکە", "✅ On • today's date shows in the status bar")
+            else tr(st.lang, "غیرفعال", "ناچالاک", "Off"), fontSize = 12.sp, color = pal.sec)
         Text("📱 ${tr(st.lang, "ویجت‌های تقویم، ماه و بازار و آیکن پویای تاریخ موجودند؛ از صفحه اصلی گوشی ویجت SmartCal را اضافه کن.", "ویجێتەکان بەردەستن.", "Widgets & dynamic date icon included.")}",
             fontSize = 12.sp, color = pal.sec)
         Text("Smart Cal — ${tr(st.lang, "نسخه نیتیو با همان طراحی نسخه وب", "وەشانی نەیتیڤ", "Native build, same design as web")}", fontSize = 12.sp, color = pal.sec)
@@ -401,11 +419,11 @@ fun SearchSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
         WebField(pal, q, { q = it }, tr(st.lang, "جستجو در یادداشت‌ها و تعطیلات", "بگەڕێ", "Search notes & holidays"), Modifier.fillMaxWidth())
         if (q.isNotBlank()) {
             notes.filter { it.title.contains(q) || it.body.contains(q) }.forEach {
-                Text("📝 ${it.title} — ${faDigits(it.dateKey)}", fontSize = 13.sp, color = pal.txt)
+                Text("📝 ${it.title} — ${locDigits(st.lang, it.dateKey)}", fontSize = 13.sp, color = pal.txt)
             }
             (1..12).forEach { m -> (1..31).forEach { d ->
                 holidays.entriesFor(today.year, m, d).filter { it.title.contains(q) }.forEach {
-                    Text("${if (it.isHoliday) "🔴" else "🟢"} ${faNum(d)} ${jalaliMonthNames[m - 1]}: ${it.title}", fontSize = 13.sp, color = pal.txt)
+                    Text("${if (it.isHoliday) "🔴" else "🟢"} ${locNum(st.lang, d)} ${jalaliMonth(st.lang, m)}: ${it.title}", fontSize = 13.sp, color = pal.txt)
                 }
             } }
         }
@@ -427,7 +445,7 @@ fun ToolsSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
                 worldCities.forEach { (name, zone) ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(name, fontSize = 13.sp, color = pal.txt)
-                        Text(faDigits(worldTime(zone)), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+                        Text(locDigits(st.lang, worldTime(zone)), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
                     }
                 }
             }
@@ -450,10 +468,10 @@ fun ConverterTool(st: AppState, pal: WebPalette, ageMode: Boolean = false) {
         result = if (y == null || m == null || d == null) "—" else if (ageMode) {
             val t = JalaliHelper.todayJalali(); var age = t.year - y
             if (t.month < m || (t.month == m && t.day < d)) age--
-            "${faNum(age)} ${tr(st.lang, "سال", "ساڵ", "years")}"
+            "${locNum(st.lang, age)} ${tr(st.lang, "سال", "ساڵ", "years")}"
         } else {
             val g = JalaliHelper.jalaliToGregorian(y, m, d); val ku = KurdishCalendar.fromJalali(y, m, d)
-            "${faNum(g.day)} ${gregorianMonthNamesFa[g.month - 1]} ${faNum(g.year)} • ${faNum(ku.third)} ${KurdishCalendar.monthNamesFa[ku.second - 1]} ${faNum(ku.first)}"
+            "${locNum(st.lang, g.day)} ${gregorianMonth(st.lang, g.month)} ${locNum(st.lang, g.year)} • ${locNum(st.lang, ku.third)} ${kurdishMonth(st.lang, ku.second)} ${locNum(st.lang, ku.first)}"
         }
     }
     if (result.isNotEmpty()) Text(result, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = pal.pri, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -503,7 +521,7 @@ class HolidayData(private val regular: Map<Int, Map<String, List<HolidayEntry>>>
 }
 
 /** Approx prayer/sun times for Tehran (solar calc), like web prayer card. */
-fun sunTimes(lat: Double = 35.6892, lon: Double = 51.3890): List<Pair<String, String>> {
+fun sunTimes(lang: String = "fa", lat: Double = 35.6892, lon: Double = 51.3890): List<Pair<String, String>> {
     val cal = Calendar.getInstance()
     val n = cal.get(Calendar.DAY_OF_YEAR).toDouble()
     val decl = -23.44 * cos(Math.toRadians(360.0 / 365 * (n + 10)))
@@ -511,10 +529,15 @@ fun sunTimes(lat: Double = 35.6892, lon: Double = 51.3890): List<Pair<String, St
     val cosH = (-sin(Math.toRadians(0.833)) - sin(latR) * sin(declR)) / (cos(latR) * cos(declR))
     val h = Math.toDegrees(acos(cosH.coerceIn(-1.0, 1.0))) / 15.0
     val tz = 3.5; val noon = 12 + tz - lon / 15.0
-    fun fmt(t: Double): String { val hh = floor(t).toInt(); val mm = ((t - hh) * 60).roundToInt(); return faDigits("%d:%02d".format(hh, mm)) }
+    fun fmt(t: Double): String { val hh = floor(t).toInt(); val mm = ((t - hh) * 60).roundToInt(); return locDigits(lang, "%d:%02d".format(hh, mm)) }
     val sunrise = noon - h; val sunset = noon + h
-    return listOf("اذان صبح" to fmt(sunrise - 1.35), "طلوع آفتاب" to fmt(sunrise), "اذان ظهر" to fmt(noon),
-        "غروب آفتاب" to fmt(sunset), "اذان مغرب" to fmt(sunset + 0.35), "نیمه‌شب شرعی" to fmt((sunset + 24 + (sunrise - 1.35)) / 2 - 12))
+    val names = when (lang) {
+        "ku" -> listOf("بانگی بەیانی", "هەڵاتنی خۆر", "بانگی نیوەڕۆ", "ئاوابوونی خۆر", "بانگی مەغریب", "نیوەشەوی شەرعی")
+        "en" -> listOf("Fajr", "Sunrise", "Dhuhr", "Sunset", "Maghrib", "Midnight")
+        else -> listOf("اذان صبح", "طلوع آفتاب", "اذان ظهر", "غروب آفتاب", "اذان مغرب", "نیمه‌شب شرعی")
+    }
+    return listOf(names[0] to fmt(sunrise - 1.35), names[1] to fmt(sunrise), names[2] to fmt(noon),
+        names[3] to fmt(sunset), names[4] to fmt(sunset + 0.35), names[5] to fmt((sunset + 24 + (sunrise - 1.35)) / 2 - 12))
 }
 
 @Composable
@@ -545,7 +568,7 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                         Text("🕌 ${tr(st.lang, "اوقات شرعی امروز", "کاتەکانی نوێژ", "Prayer times")}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
                         Text("📍 ${st.np.getString("city", "تهران")}", fontSize = 12.sp, color = pal.sec)
                     }
-                    sunTimes().chunked(3).forEach { row ->
+                    sunTimes(st.lang).chunked(3).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             row.forEach { (name, time) ->
                                 Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(pal.sub)
@@ -591,13 +614,13 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                     IBnt(pal, "›") { if (modeYear) year-- else { val (y, m) = NativeCalendarLogic.shiftMonth(year, month, -1); year = y; month = m } }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val title = when (calType) {
-                            1 -> "${KurdishCalendar.monthNamesFa[month - 1]} ${faNum(year + 1321)}"
-                            2 -> { val g = JalaliHelper.jalaliToGregorian(year, month, 1); "${gregorianMonthNamesFa[g.month - 1]} ${faNum(g.year)}" }
-                            else -> "${jalaliMonthNames[month - 1]} ${faNum(year)}"
+                            1 -> "${kurdishMonth(st.lang, month)} ${locNum(st.lang, year + 1321)}"
+                            2 -> { val g = JalaliHelper.jalaliToGregorian(year, month, 1); "${gregorianMonth(st.lang, g.month)} ${locNum(st.lang, g.year)}" }
+                            else -> "${jalaliMonth(st.lang, month)} ${locNum(st.lang, year)}"
                         }
-                        Text(if (modeYear) faNum(year) else title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+                        Text(if (modeYear) locNum(st.lang, year) else title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = pal.txt)
                         val g1 = JalaliHelper.jalaliToGregorian(year, month, 1)
-                        Text("${gregorianMonthNamesFa[g1.month - 1]} ${faNum(g1.year)} • ${KurdishCalendar.monthNamesFa[month - 1]} ${faNum(year + 1321)}",
+                        Text("${gregorianMonth(st.lang, g1.month)} ${locNum(st.lang, g1.year)} • ${kurdishMonth(st.lang, month)} ${locNum(st.lang, year + 1321)}",
                             fontSize = 12.sp, color = pal.sec)
                     }
                     IBnt(pal, "‹") { if (modeYear) year++ else { val (y, m) = NativeCalendarLogic.shiftMonth(year, month, 1); year = y; month = m } }
@@ -610,7 +633,7 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                                     .background(if (m == month) pal.priBg else pal.sub)
                                     .clickable { month = m; modeYear = false }.padding(vertical = 12.dp),
                                     contentAlignment = Alignment.Center) {
-                                    Text(jalaliMonthNames[m - 1], fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                    Text(jalaliMonth(st.lang, m), fontSize = 13.sp, fontWeight = FontWeight.Bold,
                                         color = if (m == month) pal.pri else pal.txt)
                                 }
                             }
@@ -619,7 +642,7 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                 } else {
                     // .grid weekday letters ش ی د س چ پ ج
                     Row(Modifier.fillMaxWidth()) {
-                        listOf("ش", "ی", "د", "س", "چ", "پ", "ج").forEachIndexed { i, n ->
+                        weekdayShort(st.lang).forEachIndexed { i, n ->
                             Text(n, Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold, color = if (i == 6) pal.hol else pal.sec)
                         }
@@ -643,10 +666,10 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                                             .background(bg)
                                             .border(if (isToday && !isSel) 1.5.dp else 0.dp, if (isToday) pal.pri else Color.Transparent, RoundedCornerShape(11.dp))
                                             .clickable { selected = cell.jalaliDay }.padding(vertical = 3.dp)
-                                            .semantics { contentDescription = "${cell.jalaliDay} ${jalaliMonthNames[month - 1]}" },
+                                            .semantics { contentDescription = "${cell.jalaliDay} ${jalaliMonth(st.lang, month)}" },
                                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                            Text(faNum(cell.jalaliDay), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = fg)
-                                            Text(faNum(cell.gregorianDay), fontSize = 10.sp, color = fg.copy(alpha = .65f))
+                                            Text(locNum(st.lang, cell.jalaliDay), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = fg)
+                                            Text(locNum(st.lang, cell.gregorianDay), fontSize = 10.sp, color = fg.copy(alpha = .65f))
                                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 if (entries.any { it.isHoliday }) Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) pal.onPri else pal.hol))
                                                 if (entries.any { !it.isHoliday }) Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) pal.onPri else pal.grn))
@@ -678,23 +701,23 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                 val entries = holidays.entriesFor(year, month, selected)
                 val g = JalaliHelper.jalaliToGregorian(year, month, selected)
                 val ku = KurdishCalendar.fromJalali(year, month, selected)
-                val wd = NativeCalendarLogic.weekdayNamesFa[(NativeCalendarLogic.firstDayOffset(year, month) + selected - 1) % 7]
+                val wd = weekdaySat(st.lang)[(NativeCalendarLogic.firstDayOffset(year, month) + selected - 1) % 7]
                 WebCard(pal) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("$wd ${faNum(selected)} ${jalaliMonthNames[month - 1]} ${faNum(year)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+                        Text("$wd ${locNum(st.lang, selected)} ${jalaliMonth(st.lang, month)} ${locNum(st.lang, year)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = pal.txt)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IBnt(pal, "📋 ${tr(st.lang, "شمسی", "هەتاوی", "Jalali")}") {
                                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("date", "$selected ${jalaliMonthNames[month - 1]} $year"))
+                                cm.setPrimaryClip(ClipData.newPlainText("date", "$selected ${jalaliMonth(st.lang, month)} $year"))
                             }
                             IBnt(pal, "📤 ${tr(st.lang, "اشتراک", "هاوبەش", "Share")}") {
                                 val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, "$wd ${faNum(selected)} ${jalaliMonthNames[month - 1]} ${faNum(year)}" + entries.joinToString("") { "\n" + it.title }) }
+                                    putExtra(Intent.EXTRA_TEXT, "$wd ${locNum(st.lang, selected)} ${jalaliMonth(st.lang, month)} ${locNum(st.lang, year)}" + entries.joinToString("") { "\n" + it.title }) }
                                 ctx.startActivity(Intent.createChooser(send, tr(st.lang, "اشتراک‌گذاری", "هاوبەشکردن", "Share")))
                             }
                         }
                     }
-                    Text("${faNum(ku.third)} ${KurdishCalendar.monthNamesFa[ku.second - 1]} ${faNum(ku.first)} • ${faNum(g.day)} ${gregorianMonthNamesFa[g.month - 1]} ${faNum(g.year)}",
+                    Text("${locNum(st.lang, ku.third)} ${kurdishMonth(st.lang, ku.second)} ${locNum(st.lang, ku.first)} • ${locNum(st.lang, g.day)} ${gregorianMonth(st.lang, g.month)} ${locNum(st.lang, g.year)}",
                         fontSize = 12.5.sp, color = pal.sec)
                     if (entries.isEmpty()) Text(tr(st.lang, "مناسبتی ثبت نشده است.", "هیچ بۆنەیەک نییە.", "No occasion."), fontSize = 13.sp, color = pal.sec)
                     entries.forEach { e ->
@@ -715,7 +738,7 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(pal.sub).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("🌸 ${tr(st.lang, "نوروز", "نەورۆز", "Nowruz")}", fontSize = 12.sp, color = pal.sec)
-                            Text("${faNum(daysUntilNowruz())} ${tr(st.lang, "روز", "ڕۆژ", "days")}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri)
+                            Text("${locNum(st.lang, daysUntilNowruz())} ${tr(st.lang, "روز", "ڕۆژ", "days")}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri)
                         }
                         val nextHol = (0..60).firstNotNullOfOrNull { add ->
                             val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, add) }
@@ -724,7 +747,7 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                         }
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(pal.sub).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("🔴 ${tr(st.lang, "تعطیلی بعدی", "پشووی داهاتوو", "Next holiday")}", fontSize = 12.sp, color = pal.sec, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (nextHol != null) "${faNum(nextHol.first)} ${tr(st.lang, "روز", "ڕۆژ", "days")}" else "—",
+                            Text(if (nextHol != null) "${locNum(st.lang, nextHol.first)} ${tr(st.lang, "روز", "ڕۆژ", "days")}" else "—",
                                 fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = pal.hol)
                             if (nextHol != null) Text(nextHol.second, fontSize = 11.sp, color = pal.sec, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -756,7 +779,7 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.sub)
                             .clickable { selected = d }.padding(horizontal = 10.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${faNum(d)} ${jalaliMonthNames[month - 1]}", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            Text("${locNum(st.lang, d)} ${jalaliMonth(st.lang, month)}", fontSize = 12.sp, fontWeight = FontWeight.Bold,
                                 color = if (e.isHoliday) pal.hol else pal.pri)
                             Text(e.title, fontSize = 12.5.sp, color = pal.txt, modifier = Modifier.weight(1f))
                         }
@@ -790,13 +813,13 @@ fun WeatherCard(st: AppState, pal: WebPalette) {
                 Text(when { info == null -> "⛅"; info!!.code == 0 -> "☀️"; info!!.code in 1..3 -> "⛅"; info!!.code in 51..67 -> "🌧️"; info!!.code in 71..77 -> "❄️"; info!!.code >= 95 -> "⛈️"; else -> "🌤️" }, fontSize = 30.sp)
                 Column {
                     Text(city, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.txt)
-                    Text(info?.let { weatherLabelFa(it.code) } ?: tr(st.lang, "در حال دریافت وضعیت هوا...", "چاوەڕوان بە...", "Loading weather..."),
+                    Text(info?.let { weatherLabel(it.code, st.lang) } ?: tr(st.lang, "در حال دریافت وضعیت هوا...", "چاوەڕوان بە...", "Loading weather..."),
                         fontSize = 12.sp, color = pal.sec)
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(info?.let { "${faNum(it.temp.roundToInt())}°" } ?: "--°", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = pal.txt)
-                Text(info?.daily?.firstOrNull()?.let { "${faNum(it.min.roundToInt())}° / ${faNum(it.max.roundToInt())}°" } ?: "--° / --°",
+                Text(info?.let { "${locNum(st.lang, it.temp.roundToInt())}°" } ?: "--°", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = pal.txt)
+                Text(info?.daily?.firstOrNull()?.let { "${locNum(st.lang, it.min.roundToInt())}° / ${locNum(st.lang, it.max.roundToInt())}°" } ?: "--° / --°",
                     fontSize = 12.sp, color = pal.sec)
             }
         }
@@ -804,9 +827,9 @@ fun WeatherCard(st: AppState, pal: WebPalette) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.card)
             .border(1.dp, pal.brd, RoundedCornerShape(12.dp)).clickable { expanded = !expanded }.padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("🌿 ${tr(st.lang, "شاخص کیفیت هوا (AQI)", "کوالێتی هەوا", "Air quality (AQI)")}: ${info?.aqi?.let { faNum(it) } ?: "--"}",
+            Text("🌿 ${tr(st.lang, "شاخص کیفیت هوا (AQI)", "کوالێتی هەوا", "Air quality (AQI)")}: ${info?.aqi?.let { locNum(st.lang, it) } ?: "--"}",
                 fontSize = 12.sp, color = pal.txt)
-            Text(info?.aqi?.let { aqiLabelFa(it) } ?: tr(st.lang, "در حال بررسی...", "پشکنین...", "Checking..."),
+            Text(info?.aqi?.let { aqiLabel(it, st.lang) } ?: tr(st.lang, "در حال بررسی...", "پشکنین...", "Checking..."),
                 fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.pri)
         }
         if (expanded) {
@@ -823,15 +846,15 @@ fun WeatherCard(st: AppState, pal: WebPalette) {
                 }
             }
             info?.let { w ->
-                Text("💨 ${faNum(w.wind.roundToInt())} km/h • 🌡️ ${tr(st.lang, "دمای حسی", "هەست", "Feels")} ${faNum(w.feels.roundToInt())}° • 💧 ${tr(st.lang, "رطوبت", "شێ", "Humidity")} ${faNum(w.humidity)}٪",
+                Text("💨 ${locNum(st.lang, w.wind.roundToInt())} km/h • 🌡️ ${tr(st.lang, "دمای حسی", "هەست", "Feels")} ${locNum(st.lang, w.feels.roundToInt())}° • 💧 ${tr(st.lang, "رطوبت", "شێ", "Humidity")} ${locNum(st.lang, w.humidity)}٪",
                     fontSize = 12.sp, color = pal.sec)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     w.daily.take(5).forEach { d ->
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(pal.card).padding(vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(faDigits(d.date.substring(5)), fontSize = 11.sp, color = pal.sec)
-                            Text("${faNum(d.min.roundToInt())}°/${faNum(d.max.roundToInt())}°", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.txt)
-                            Text("🌧${faNum(d.rainProb)}٪", fontSize = 11.sp, color = pal.sec)
+                            Text(locDigits(st.lang, d.date.substring(5)), fontSize = 11.sp, color = pal.sec)
+                            Text("${locNum(st.lang, d.min.roundToInt())}°/${locNum(st.lang, d.max.roundToInt())}°", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+                            Text("🌧${locNum(st.lang, d.rainProb)}٪", fontSize = 11.sp, color = pal.sec)
                         }
                     }
                 }
@@ -846,14 +869,15 @@ fun WeatherCard(st: AppState, pal: WebPalette) {
 @Composable
 fun MarketView(st: AppState, pal: WebPalette) {
     var items by remember { mutableStateOf<List<MarketItem>>(emptyList()) }
+    var mktSource by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var cat by remember { mutableIntStateOf(0) }
     var convAmt by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    fun load() { loading = true; scope.launch { items = withContext(Dispatchers.IO) { fetchMarket() }; loading = false } }
+    fun load() { loading = true; scope.launch { val r = withContext(Dispatchers.IO) { fetchMarketFull() }; items = r.items; mktSource = tr(st.lang, r.sourceFa, r.sourceKu, r.sourceEn); loading = false } }
     LaunchedEffect(Unit) { load() }
-    val metals = items.filter { it.label.contains("طلا") || it.label.contains("نقره") || it.label.contains("سکه") || it.label.contains("بیت") || it.label.contains("اتریوم") }
-    val fx = items.filter { it !in metals }
+    val metals = items.filter { it.cat == "gold" }
+    val fx = items.filter { it.cat == "fx" }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 12.dp)) {
         item {
@@ -863,7 +887,7 @@ fun MarketView(st: AppState, pal: WebPalette) {
                         Text("💰 ${tr(st.lang, "نرخ لحظه‌ای طلا، سکه و ارز", "نرخی زێڕ و دراو", "Gold, coin & currency rates")}",
                             fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.txt)
                         Text(if (loading) tr(st.lang, "در حال اتصال به پایگاه داده نرخ لحظه‌ای...", "پەیوەندی...", "Connecting...")
-                            else tr(st.lang, "نرخ‌ها به تومان", "بە تومان", "Prices in Toman"), fontSize = 12.sp, color = pal.sec)
+                            else tr(st.lang, "نرخ‌ها به تومان", "نرخەکان بە تومان", "Prices in Toman") + if (mktSource.isNotEmpty()) " • $mktSource" else "", fontSize = 12.sp, color = pal.sec)
                     }
                     IBnt(pal, "🔄 ${tr(st.lang, "بروزرسانی", "نوێکردنەوە", "Refresh")}") { load() }
                 }
@@ -875,11 +899,11 @@ fun MarketView(st: AppState, pal: WebPalette) {
                 if (!loading && items.isEmpty()) Text(tr(st.lang, "دریافت قیمت‌ها ناموفق بود", "سەرکەوتوو نەبوو", "Market fetch failed"), fontSize = 13.sp, color = pal.hol)
                 if (cat != 2 && metals.isNotEmpty()) {
                     Text("🪙 ${tr(st.lang, "بازار طلا، نقره و سکه", "بازاڕی زێڕ", "Gold, silver & coin")}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
-                    metals.forEach { MarketRow(pal, it) }
+                    metals.forEach { MarketRow(st, pal, it) }
                 }
                 if (cat != 1 && fx.isNotEmpty()) {
                     Text("💵 ${tr(st.lang, "نرخ ارزهای خارجی (تومان)", "نرخی دراو", "Foreign currency (Toman)")}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
-                    fx.forEach { MarketRow(pal, it) }
+                    fx.forEach { MarketRow(st, pal, it) }
                 }
                 // pro suite converter
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(pal.sub)
@@ -888,9 +912,9 @@ fun MarketView(st: AppState, pal: WebPalette) {
                         fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
                     WebField(pal, convAmt, { convAmt = it.filter { c -> c.isDigit() || c == '.' } },
                         tr(st.lang, "مبلغ (تومان)", "بڕ", "Amount (Toman)"), Modifier.fillMaxWidth())
-                    val usdt = items.firstOrNull { it.label.contains("تتر") }?.value?.filter { it.isDigit() }?.toDoubleOrNull()
+                    val usdt = items.firstOrNull { it.cat == "fx" }?.price?.takeIf { it > 0 }
                     val amt = convAmt.toDoubleOrNull()
-                    Text(if (amt != null && usdt != null && usdt > 0) "≈ ${faNum((amt / usdt * 100).roundToInt() / 100.0)} USDT" else "--",
+                    Text(if (amt != null && usdt != null && usdt > 0) "≈ ${locNum(st.lang, (amt / usdt * 100).roundToInt() / 100.0)} USDT" else "--",
                         fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -899,34 +923,49 @@ fun MarketView(st: AppState, pal: WebPalette) {
 }
 
 @Composable
-fun MarketRow(pal: WebPalette, m: MarketItem) {
+fun MarketRow(st: AppState, pal: WebPalette, m: MarketItem) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(pal.sub).padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(m.label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+        Text(tr(st.lang, m.label, m.labelKu, m.labelEn), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
         Column(horizontalAlignment = Alignment.End) {
-            Text(faDigits(m.value), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
-            if (m.change.isNotBlank()) Text(faDigits(m.change), fontSize = 11.5.sp,
+            Text(locDigits(st.lang, if (st.lang == "en") m.value.replace("تومان", "Toman") else m.value), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+            if (m.change.isNotBlank()) Text(locDigits(st.lang, m.change), fontSize = 11.5.sp,
                 color = if (m.change.contains("-")) pal.hol else pal.grn)
         }
     }
 }
 
-// ---- Fal view (طالع و فال) ----
+// ---- Fal view (طالع و فال) — port of web horoscope.js + fal-bank.js ----
 @Composable
 fun FalView(st: AppState, pal: WebPalette) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val today = remember { JalaliHelper.todayJalali() }
-    var bDay by remember { mutableIntStateOf(st.np.getInt("b_day", today.day)) }
-    var bMon by remember { mutableIntStateOf(st.np.getInt("b_mon", today.month)) }
-    var bYear by remember { mutableIntStateOf(st.np.getInt("b_year", 1370)) }
+    var bDayTxt by remember { mutableStateOf(st.np.getInt("b_day", today.day).toString()) }
+    var bMonTxt by remember { mutableStateOf(st.np.getInt("b_mon", today.month).toString()) }
+    var bYearTxt by remember { mutableStateOf(st.np.getInt("b_year", 1370).toString()) }
     var saved by remember { mutableStateOf(st.np.contains("b_year")) }
-    val fal = remember(bMon, saved) {
+    var nonce by remember { mutableIntStateOf(0) } // web "new reading" unseen pick
+    var remoteTick by remember { mutableIntStateOf(0) }
+    val bDay = bDayTxt.toIntOrNull()?.coerceIn(1, 31) ?: today.day
+    val bMon = bMonTxt.toIntOrNull()?.coerceIn(1, 12) ?: today.month
+    val bYear = bYearTxt.toIntOrNull() ?: 1370
+    // web syncRemoteDailyFal: refresh daily_fal.json from repo in background
+    LaunchedEffect(Unit) {
+        val txt = withContext(Dispatchers.IO) { fetchDailyFalOnline() }
+        if (txt != null) { st.np.edit().putString("daily_fal_json", txt).apply(); remoteTick++ }
+    }
+    val fal = remember(bMon, saved, st.lang, nonce, remoteTick) {
         try {
-            val root = JSONObject(ctx.assets.open("www/daily_fal.json").bufferedReader(Charsets.UTF_8).use { it.readText() })
-            val langs = root.optJSONObject("langs")
+            val cached = st.np.getString("daily_fal_json", null)
+            val text = cached ?: ctx.assets.open("www/daily_fal.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val langs = JSONObject(text).optJSONObject("langs")
             val arr = langs?.optJSONObject(st.lang)?.optJSONArray("${bMon - 1}")
                 ?: langs?.optJSONObject("fa")?.optJSONArray("${bMon - 1}")
-            if (arr != null && arr.length() > 0) arr.optJSONObject(dailyFalIndex("${today.year}-${today.month}-${today.day}", arr.length())) else null
+            if (arr != null && arr.length() > 0) {
+                val base = dailyFalIndex("${today.year}-${today.month}-${today.day}-${bMon}", arr.length())
+                arr.optJSONObject((base + nonce) % arr.length())
+            } else null
         } catch (_: Exception) { null }
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -935,54 +974,78 @@ fun FalView(st: AppState, pal: WebPalette) {
             WebCard(pal) {
                 Text("🔮 ${tr(st.lang, "طالع‌بینی و فال روزانه", "فالی ڕۆژانە", "Daily horoscope & fal")}",
                     fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.txt)
-                Text(tr(st.lang, "بر اساس تاریخ تولد و انرژی امروز", "بەپێی لەدایکبوون", "Based on birthdate & today's energy"),
+                Text(tr(st.lang, "بر اساس تاریخ تولد و انرژی امروز", "بەپێی لەدایکبوون و وزەی ئەمڕۆ", "Based on birthdate & today's energy"),
                     fontSize = 12.sp, color = pal.sec)
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(pal.sub).padding(11.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("🎂 ${tr(st.lang, "تاریخ تولد شما (شمسی):", "ڕۆژی لەدایکبوون:", "Your birthdate (Jalali):")}",
+                    Text("🎂 ${tr(st.lang, "تاریخ تولد شما (شمسی):", "ڕۆژی لەدایکبوون (هەتاوی):", "Your birthdate (Jalali):")}",
                         fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.pri)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        WebField(pal, bDay.toString(), { bDay = it.filter { c -> c.isDigit() }.toIntOrNull()?.coerceIn(1, 31) ?: 1 },
+                        WebField(pal, bDayTxt, { bDayTxt = it.filter { c -> c.isDigit() }.take(2) },
                             tr(st.lang, "روز", "ڕۆژ", "Day"), Modifier.weight(1f))
-                        WebField(pal, bMon.toString(), { bMon = it.filter { c -> c.isDigit() }.toIntOrNull()?.coerceIn(1, 12) ?: 1 },
+                        WebField(pal, bMonTxt, { bMonTxt = it.filter { c -> c.isDigit() }.take(2) },
                             tr(st.lang, "ماه", "مانگ", "Month"), Modifier.weight(1f))
-                        WebField(pal, bYear.toString(), { bYear = it.filter { c -> c.isDigit() }.toIntOrNull() ?: 1370 },
+                        WebField(pal, bYearTxt, { bYearTxt = it.filter { c -> c.isDigit() }.take(4) },
                             tr(st.lang, "سال", "ساڵ", "Year"), Modifier.weight(1f))
                     }
-                    IBnt(pal, "✨ ${tr(st.lang, "ثبت تاریخ تولد و مشاهده طالع روزانه", "تۆمار بکە", "Save & view horoscope")}",
+                    IBnt(pal, "✨ ${tr(st.lang, "ثبت تاریخ تولد و مشاهده طالع روزانه", "تۆمار بکە و فال ببینە", "Save & view horoscope")}",
                         Modifier.fillMaxWidth(), primary = true) {
                         st.np.edit().putInt("b_day", bDay).putInt("b_mon", bMon).putInt("b_year", bYear).apply(); saved = true
                     }
                 }
+                if (!saved) Text("🎂 ${tr(st.lang, "برای نمایش روزشمار تولد، سن دقیق و طالع شخصی، تاریخ تولد خود را بالا انتخاب و ثبت کنید.", "بۆ پیشاندانی ڕۆژژمێری لەدایکبوون، ڕێکەوتی لەدایکبوونت لە سەرەوە تۆمار بکە.", "Select and save your birth date above to unlock your personalized horoscope.")}",
+                    fontSize = 11.5.sp, color = pal.sec)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(pal.priBg).padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(zodiacFa[bMon - 1], fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri)
-                        Text(jalaliMonthNames[bMon - 1], fontSize = 12.sp, color = pal.sec)
+                        Text(zodiacName(st.lang, bMon), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri)
+                        Text(jalaliMonth(st.lang, bMon), fontSize = 12.sp, color = pal.sec)
                     }
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(pal.sub).padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🎂 ${faNum(bDay)} ${jalaliMonthNames[bMon - 1]} ${faNum(bYear)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
-                        Text("${faNum(today.year - bYear)} ${tr(st.lang, "سال", "ساڵ", "years")}", fontSize = 12.sp, color = pal.sec)
+                        Text("🎂 ${locNum(st.lang, bDay)} ${jalaliMonth(st.lang, bMon)} ${locNum(st.lang, bYear)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+                        val age = today.year - bYear - if (today.month < bMon || (today.month == bMon && today.day < bDay)) 1 else 0
+                        Text("${locNum(st.lang, age)} ${tr(st.lang, "سال", "ساڵ", "years")}", fontSize = 12.sp, color = pal.sec)
                     }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("🌟 ${tr(st.lang, "طالع روزانه شما", "طالع و بەختی ئەمڕۆت", "Your Daily Horoscope")}",
+                        fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = pal.pri)
+                    IBnt(pal, "🔄 ${tr(st.lang, "فال جدید", "فالی نوێ", "New reading")}") { nonce++ }
                 }
                 if (fal == null) Text(tr(st.lang, "فالی پیدا نشد.", "نەدۆزرایەوە.", "No fal."), fontSize = 13.sp, color = pal.sec)
                 else {
-                    listOf("general" to "🌟", "work" to "💼", "emotion" to "❤️").forEach { (k, ico) ->
+                    listOf(
+                        Triple("general", "🌟", tr(st.lang, "طالع عمومی امروز", "بەختی گشتی ئەمڕۆ", "General")),
+                        Triple("work", "💼", tr(st.lang, "کار و امور مالی", "کار و دارایی", "Work & money")),
+                        Triple("emotion", "❤️", tr(st.lang, "عشق و روابط عاطفی", "خۆشەویستی و پەیوەندی", "Love & relationships"))
+                    ).forEach { (k, ico, label) ->
                         if (fal.optString(k).isNotBlank())
-                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(pal.sub).padding(12.dp)) {
-                                Text("$ico ${fal.optString(k)}", fontSize = 13.sp, color = pal.txt)
+                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(pal.sub).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("$ico $label", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri)
+                                Text(fal.optString(k), fontSize = 13.sp, color = pal.txt, lineHeight = 22.sp)
                             }
                     }
-                    Text("${tr(st.lang, "عدد شانس", "ژمارەی بەخت", "Lucky number")}: ${faDigits(fal.optString("lucky_num"))} • ${tr(st.lang, "رنگ شانس", "ڕەنگی بەخت", "Lucky color")}: ${fal.optString("lucky_color")}",
-                        fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.pri)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(pal.priBg).padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(tr(st.lang, "عدد شانس", "ژمارەی بەخت", "Lucky number"), fontSize = 12.sp, color = pal.sec)
+                            Text(locDigits(st.lang, fal.optString("lucky_num")), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri)
+                        }
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(pal.sub).padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(tr(st.lang, "رنگ شانس", "ڕەنگی بەخت", "Lucky color"), fontSize = 12.sp, color = pal.sec)
+                            Text(fal.optString("lucky_color"), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = pal.txt)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-// ---- Notes view (یادداشت‌ها) ----
+// ---- Notes view (یادداشت‌ها) — web notes studio: add/edit/delete/done/reminder ----
 @Composable
 fun NotesView(st: AppState, pal: WebPalette) {
     val ctx = LocalContext.current
@@ -991,7 +1054,12 @@ fun NotesView(st: AppState, pal: WebPalette) {
     var body by remember { mutableStateOf("") }
     var remindHours by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<Long?>(null) }
+    var msg by remember { mutableStateOf("") }
     val today = remember { JalaliHelper.todayJalali() }
+    var nDayTxt by remember { mutableStateOf(today.day.toString()) }
+    var nMonTxt by remember { mutableStateOf(today.month.toString()) }
+    var nYearTxt by remember { mutableStateOf(today.year.toString()) }
     var pomodoroLeft by remember { mutableIntStateOf(25 * 60) }
     var pomodoroRunning by remember { mutableStateOf(false) }
     LaunchedEffect(pomodoroRunning) {
@@ -1001,56 +1069,108 @@ fun NotesView(st: AppState, pal: WebPalette) {
     var habit by remember { mutableStateOf(st.np.getString("habit", "") ?: "") }
     var habitDone by remember { mutableStateOf(st.np.getStringSet("habit_days", emptySet()) ?: emptySet()) }
     val todayKey = "${today.year}-${today.month}-${today.day}"
+    fun persist() { NotesStore.save(ctx, notes) }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 12.dp)) {
         item {
             WebCard(pal) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text("📒 ${tr(st.lang, "استودیو هوشمند یادداشت و وظایف", "تێبینییەکان", "Notes & tasks studio")}",
+                    Column(Modifier.weight(1f)) {
+                        Text("📒 ${tr(st.lang, "استودیو هوشمند یادداشت و وظایف", "ستۆدیۆی زیرەکی تێبینی و ئەرکەکان", "Smart Notes & Tasks Studio")}",
                             fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.txt)
-                        Text(tr(st.lang, "مدیریت پیشرفته یادداشت‌ها، چک‌لیست‌ها و یادآورها", "بەڕێوەبردنی تێبینی", "Notes, checklists & reminders"),
+                        Text(tr(st.lang, "مدیریت پیشرفته یادداشت‌ها، چک‌لیست‌ها و یادآورها", "بەڕێوەبردنی تێبینی و بیرخستنەوەکان", "Notes, checklists & reminders"),
                             fontSize = 12.sp, color = pal.sec)
                     }
-                    IBnt(pal, "➕ ${tr(st.lang, "یادداشت جدید", "نوێ", "New")}", primary = true) { title = "" }
-                }
-                WebField(pal, search, { search = it }, "🔍 ${tr(st.lang, "جستجو در یادداشت‌ها...", "بگەڕێ...", "Search notes...")}", Modifier.fillMaxWidth())
-                WebField(pal, title, { title = it }, tr(st.lang, "عنوان (تولد، قرار…)", "ناونیشان", "Title"), Modifier.fillMaxWidth())
-                WebField(pal, body, { body = it }, tr(st.lang, "متن یادداشت", "دەق", "Body"), Modifier.fillMaxWidth())
-                WebField(pal, remindHours, { remindHours = it.filter { c -> c.isDigit() } },
-                    tr(st.lang, "یادآوری چند ساعت دیگر؟ (اختیاری)", "بیرخستنەوە", "Remind in hours (optional)"), Modifier.fillMaxWidth())
-                IBnt(pal, "💾 ${tr(st.lang, "ثبت یادداشت", "تۆمار", "Save note")}", Modifier.fillMaxWidth(), primary = true) {
-                    if (title.isNotBlank()) {
-                        val hrs = remindHours.toLongOrNull()
-                        val note = NoteItem(System.currentTimeMillis(), title.trim(), body.trim(), todayKey,
-                            if (hrs != null && hrs > 0) System.currentTimeMillis() + hrs * 3600_000 else 0L)
-                        notes = notes + note; NotesStore.save(ctx, notes); scheduleReminder(ctx, note)
-                        title = ""; body = ""; remindHours = ""
+                    IBnt(pal, "➕ ${tr(st.lang, "یادداشت جدید", "تێبینی نوێ", "New Note")}", primary = true) {
+                        editingId = null; title = ""; body = ""; remindHours = ""; msg = ""
+                        nDayTxt = today.day.toString(); nMonTxt = today.month.toString(); nYearTxt = today.year.toString()
                     }
                 }
+                WebField(pal, search, { search = it }, "🔍 ${tr(st.lang, "جستجو در یادداشت‌ها...", "گەڕان لە تێبینییەکان...", "Search notes...")}", Modifier.fillMaxWidth())
+                Text("🗂️ ${tr(st.lang, "لیست یادداشت‌ها و چک‌لیست‌ها", "لیستی تێبینییەکان و چێکلیست", "Notes & Checklists")} (${locNum(st.lang, notes.size)})",
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
                 notes.reversed().filter { search.isBlank() || it.title.contains(search) || it.body.contains(search) }.forEach { n ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.sub).padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = n.done, onCheckedChange = { v ->
+                            notes = notes.map { if (it.id == n.id) it.copy(done = v) else it }; persist()
+                        }, colors = CheckboxDefaults.colors(checkedColor = pal.pri))
                         Column(Modifier.weight(1f)) {
-                            Text(n.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+                            Text(n.title, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                color = if (n.done) pal.sec else pal.txt)
                             if (n.body.isNotBlank()) Text(n.body, fontSize = 12.sp, color = pal.sec)
-                            Text(faDigits(n.dateKey) + if (n.reminderAt > 0) " ⏰" else "", fontSize = 11.sp, color = pal.sec)
+                            Text(locDigits(st.lang, n.dateKey) + if (n.reminderAt > 0) " ⏰" else "", fontSize = 11.sp, color = pal.sec)
                         }
-                        IBnt(pal, "🗑") { notes = notes - n; NotesStore.save(ctx, notes); cancelReminder(ctx, n.id) }
+                        IBnt(pal, "✏️") {
+                            editingId = n.id; title = n.title; body = n.body
+                            val parts = n.dateKey.split("-")
+                            if (parts.size == 3) { nYearTxt = parts[0]; nMonTxt = parts[1]; nDayTxt = parts[2] }
+                            msg = tr(st.lang, "در حال ویرایش…", "دەستکاری دەکەیت…", "Editing…")
+                        }
+                        IBnt(pal, "🗑") { notes = notes - n; persist(); cancelReminder(ctx, n.id)
+                            if (editingId == n.id) editingId = null }
+                    }
+                }
+                if (notes.isEmpty()) Text(tr(st.lang, "هنوز یادداشتی ثبت نشده است.", "هێشتا تێبینییەک نییە.", "No notes yet."),
+                    fontSize = 13.sp, color = pal.sec)
+                // add / edit form
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(pal.sub)
+                    .border(1.dp, pal.brd, RoundedCornerShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (editingId == null) "➕ ${tr(st.lang, "یادداشت جدید", "تێبینی نوێ", "New Note")}"
+                        else "✏️ ${tr(st.lang, "ویرایش یادداشت", "دەستکاری تێبینی", "Edit note")}",
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+                    WebField(pal, title, { title = it }, tr(st.lang, "عنوان (تولد، قرار…)", "ناونیشان", "Title"), Modifier.fillMaxWidth())
+                    OutlinedTextField(body, { body = it }, label = { Text(tr(st.lang, "متن یادداشت", "دەقی تێبینی", "Note text"), fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp), shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = pal.pri, unfocusedBorderColor = pal.brd,
+                            focusedTextColor = pal.txt, unfocusedTextColor = pal.txt, focusedLabelColor = pal.pri,
+                            unfocusedLabelColor = pal.sec, focusedContainerColor = pal.card, unfocusedContainerColor = pal.card))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WebField(pal, nDayTxt, { nDayTxt = it.filter { c -> c.isDigit() }.take(2) }, tr(st.lang, "روز", "ڕۆژ", "Day"), Modifier.weight(1f))
+                        WebField(pal, nMonTxt, { nMonTxt = it.filter { c -> c.isDigit() }.take(2) }, tr(st.lang, "ماه", "مانگ", "Month"), Modifier.weight(1f))
+                        WebField(pal, nYearTxt, { nYearTxt = it.filter { c -> c.isDigit() }.take(4) }, tr(st.lang, "سال", "ساڵ", "Year"), Modifier.weight(1f))
+                    }
+                    WebField(pal, remindHours, { remindHours = it.filter { c -> c.isDigit() } },
+                        tr(st.lang, "یادآوری چند ساعت دیگر؟ (اختیاری)", "بیرخستنەوە دوای چەند کاتژمێر؟", "Remind in hours (optional)"), Modifier.fillMaxWidth())
+                    if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.pri)
+                    IBnt(pal, "💾 ${if (editingId == null) tr(st.lang, "ثبت یادداشت", "تۆمارکردن", "Save note") else tr(st.lang, "ذخیره ویرایش", "هەڵگرتن", "Save changes")}",
+                        Modifier.fillMaxWidth(), primary = true) {
+                        if (title.isBlank() && body.isBlank()) {
+                            msg = tr(st.lang, "عنوان یا متن یادداشت را بنویس", "ناونیشان یان دەق بنووسە", "Write a title or text first")
+                        } else {
+                            val d = nDayTxt.toIntOrNull()?.coerceIn(1, 31) ?: today.day
+                            val m = nMonTxt.toIntOrNull()?.coerceIn(1, 12) ?: today.month
+                            val y = nYearTxt.toIntOrNull() ?: today.year
+                            val hrs = remindHours.toLongOrNull()
+                            val reminderAt = if (hrs != null && hrs > 0) System.currentTimeMillis() + hrs * 3600_000 else 0L
+                            val noteTitle = title.trim().ifBlank { body.trim().take(40) }
+                            val eid = editingId
+                            if (eid == null) {
+                                val note = NoteItem(System.currentTimeMillis(), noteTitle, body.trim(), "$y-$m-$d", reminderAt)
+                                notes = notes + note; persist(); scheduleReminder(ctx, note)
+                            } else {
+                                cancelReminder(ctx, eid)
+                                notes = notes.map { if (it.id == eid) it.copy(title = noteTitle, body = body.trim(),
+                                    dateKey = "$y-$m-$d", reminderAt = reminderAt) else it }
+                                persist(); notes.firstOrNull { it.id == eid }?.let { scheduleReminder(ctx, it) }
+                            }
+                            editingId = null; title = ""; body = ""; remindHours = ""
+                            msg = tr(st.lang, "ثبت شد ✅", "تۆمار کرا ✅", "Saved ✅")
+                        }
                     }
                 }
                 // focus & habit studio (inside notes view like web)
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(pal.sub)
                     .border(1.dp, pal.brd, RoundedCornerShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("⏱️ ${tr(st.lang, "استودیو تمرکز پومودورو و عادت‌های روزانه", "تەرکیز و خوو", "Focus & habits studio")}",
+                    Text("⏱️ ${tr(st.lang, "استودیو تمرکز پومودورو و عادت‌های روزانه", "تەرکیز و خووەکان", "Focus & habits studio")}",
                         fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
-                    Text(faDigits("%02d:%02d".format(pomodoroLeft / 60, pomodoroLeft % 60)),
+                    Text(locDigits(st.lang, "%02d:%02d".format(pomodoroLeft / 60, pomodoroLeft % 60)),
                         fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri,
                         textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FChip(pal, "🎯 ${faNum(25)}", pomodoroLeft == 25 * 60) { pomodoroLeft = 25 * 60 }
-                        FChip(pal, "☕ ${faNum(5)}", pomodoroLeft == 5 * 60) { pomodoroLeft = 5 * 60 }
-                        FChip(pal, "🌿 ${faNum(15)}", pomodoroLeft == 15 * 60) { pomodoroLeft = 15 * 60 }
+                        FChip(pal, "🎯 ${locNum(st.lang, 25)}", pomodoroLeft == 25 * 60) { pomodoroLeft = 25 * 60 }
+                        FChip(pal, "☕ ${locNum(st.lang, 5)}", pomodoroLeft == 5 * 60) { pomodoroLeft = 5 * 60 }
+                        FChip(pal, "🌿 ${locNum(st.lang, 15)}", pomodoroLeft == 15 * 60) { pomodoroLeft = 15 * 60 }
                         IBnt(pal, if (pomodoroRunning) "⏸ ${tr(st.lang, "توقف", "بوەستە", "Pause")}" else "▶ ${tr(st.lang, "شروع تمرکز", "دەستپێبکە", "Start")}",
                             Modifier.weight(1f), primary = true) { pomodoroRunning = !pomodoroRunning }
                     }
@@ -1061,7 +1181,7 @@ fun NotesView(st: AppState, pal: WebPalette) {
                             habitDone = if (done) habitDone + todayKey else habitDone - todayKey
                             st.np.edit().putStringSet("habit_days", habitDone).apply()
                         }, colors = CheckboxDefaults.colors(checkedColor = pal.pri))
-                        Text("🔥 ${tr(st.lang, "امروز انجام شد", "ئەمڕۆ کرا", "Done today")} • ${faNum(habitDone.size)} ${tr(st.lang, "روز", "ڕۆژ", "days")}",
+                        Text("🔥 ${tr(st.lang, "امروز انجام شد", "ئەمڕۆ کرا", "Done today")} • ${locNum(st.lang, habitDone.size)} ${tr(st.lang, "روز", "ڕۆژ", "days")}",
                             fontSize = 13.sp, color = pal.txt)
                     }
                 }

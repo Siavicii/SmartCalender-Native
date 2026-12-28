@@ -1,6 +1,6 @@
 <div align="center">
 
-# 📅 SmartCal Native (`v1.1.0`)
+# 📅 SmartCal Native (`v1.2.0`)
 
 **نسخه کاملاً نیتیو اندروید تقویم هوشمند — Kotlin + Jetpack Compose، بدون WebView — با همان طراحی و چیدمان نسخه وب**
 
