@@ -1,0 +1,10 @@
+*.iml
+.gradle/
+build/
+app/build/
+local.properties
+*.jks
+*.keystore
+IRANSans-Regular-Icon.ttf
+app/src/main/res/mipmap-xxhdpi/*.webp
+app/src/main/res/mipmap-night-xxhdpi/*.webp
