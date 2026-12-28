@@ -14,7 +14,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -61,48 +65,116 @@ import kotlin.math.*
 
 val Vazirmatn = FontFamily(Font(R.font.vazirmatn_regular, FontWeight.Normal), Font(R.font.vazirmatn_bold, FontWeight.Bold))
 val Shabnam = FontFamily(Font(R.font.shabnam_regular, FontWeight.Normal), Font(R.font.shabnam_bold, FontWeight.Bold))
+// All 7 web FONT_STACKS families (woff2 converted to TTF, same files as web)
+val IbmPlex = FontFamily(Font(R.font.ibmplex_regular, FontWeight.Normal), Font(R.font.ibmplex_bold, FontWeight.Bold))
+val Sahel = FontFamily(Font(R.font.sahel_regular, FontWeight.Normal), Font(R.font.sahel_bold, FontWeight.Bold))
+val NotoSansAr = FontFamily(Font(R.font.notosans_regular, FontWeight.Normal), Font(R.font.notosans_bold, FontWeight.Bold))
+val NotoNaskh = FontFamily(Font(R.font.notonaskh_regular, FontWeight.Normal), Font(R.font.notonaskh_bold, FontWeight.Bold))
+val Cairo = FontFamily(Font(R.font.cairo_regular, FontWeight.Normal), Font(R.font.cairo_bold, FontWeight.Bold))
+fun webFont(name: String) = when (name) {
+    "iransans" -> Shabnam; "estedad" -> IbmPlex; "sahel" -> Sahel
+    "notosans" -> NotoSansAr; "notonaskh" -> NotoNaskh; "dastkhat" -> Cairo; else -> Vazirmatn
+}
 
 /** Web CSS variables: --bg --card --sub --pri --txt --sec --hol --holbg --rem --grn --rad */
 data class WebPalette(
     val bg: Color, val card: Color, val sub: Color, val pri: Color, val priBg: Color,
     val onPri: Color, val txt: Color, val sec: Color, val hol: Color, val holBg: Color,
     val rem: Color, val grn: Color, val brd: Color, val rad: Int, val dark: Boolean,
-    val bgBrush: Brush? = null
+    val bgBrush: Brush? = null, val ui: String = "classic", val remBg: Color = Color(0x29F59E0B), val elev: Int = 4
 )
 
 fun webPalette(dark: Boolean, ui: String): WebPalette {
-    // :root and [data-theme=dark] from app.css, verbatim
+    // Exact CSS variables from web css/app.css: :root/[data-theme=dark] then
+    // each [data-ui=...] (+ dark variant) verbatim, incl. gradients & radii.
     var p = if (!dark) WebPalette(Color(0xFFF4F6FA), Color.White, Color(0xFFEBF0F7), Color(0xFF1B6EF3),
         Color(0x241B6EF3), Color.White, Color(0xFF111827), Color(0xFF5B6475), Color(0xFFDC2626),
-        Color(0xFFFEE2E2), Color(0xFFD97706), Color(0xFF059669), Color(0x14000000), 22, false)
+        Color(0xFFFEE2E2), Color(0xFFD97706), Color(0xFF059669), Color(0x14000000), 22, false, ui = ui)
     else WebPalette(Color(0xFF0C0F14), Color(0xFF151A23), Color(0xFF1E2532), Color(0xFF6EA8FF),
         Color(0x296EA8FF), Color(0xFF061836), Color(0xFFF3F4F6), Color(0xFF9CA3AF), Color(0xFFF87171),
-        Color(0x26F87171), Color(0xFFFBBF24), Color(0xFF34D399), Color(0x14FFFFFF), 22, true)
+        Color(0x26F87171), Color(0xFFFBBF24), Color(0xFF34D399), Color(0x14FFFFFF), 22, true, ui = ui,
+        remBg = Color(0x29FBBF24))
+    fun grad(vararg c: Long) = Brush.linearGradient(c.map { Color(it) })
     p = when (ui) {
-        "glass", "ios26" -> if (!dark) p.copy(bg = Color(0xFFE0E7FF), card = Color(0xADFFFFFF), sub = Color(0x8CFFFFFF), rad = 26,
-            bgBrush = Brush.linearGradient(listOf(Color(0xFFDBEAFE), Color(0xFFEDE9FE), Color(0xFFFCE7F3))))
-            else p.copy(bg = Color(0xFF090D16), card = Color(0x9E181F30), sub = Color(0x8C242E46), rad = 26,
-            bgBrush = Brush.linearGradient(listOf(Color(0xFF1E1B4B), Color(0xFF090D16), Color(0xFF042F2E))))
-        "minimal", "paper" -> if (!dark) p.copy(bg = Color(0xFFFAFAFA), sub = Color(0xFFF3F4F6), rad = 10)
-            else p.copy(bg = Color(0xFF09090B), card = Color(0xFF111113), sub = Color(0xFF18181B), rad = 10)
-        "bento", "android17" -> if (!dark) p.copy(bg = Color(0xFFECEFF4), sub = Color(0xFFE5E9F0), rad = 30)
-            else p.copy(bg = Color(0xFF0B0E14), card = Color(0xFF161B24), sub = Color(0xFF202734), rad = 30)
-        "amoled" -> p.copy(bg = Color.Black, card = Color(0xFF0D0D0D), sub = Color(0xFF1A1A1A), txt = Color(0xFFF3F4F6), sec = Color(0xFF9CA3AF), dark = true)
-        "cyber" -> p.copy(bg = Color(0xFF12001F), card = Color(0xFF220040), sub = Color(0xFF2E0052), pri = Color(0xFFE040FB), txt = Color(0xFFF3E5F5), sec = Color(0xFFCE93D8), dark = true,
-            bgBrush = Brush.linearGradient(listOf(Color(0xFF1E1B4B), Color(0xFF4C1D95), Color(0xFF0E7490))))
-        "glassdark" -> p.copy(bg = Color(0xFF0A0F1E), card = Color(0xFF12241A), sub = Color(0xFF1A3324), pri = Color(0xFF4ADE80), onPri = Color(0xFF052E16), txt = Color(0xFFE8F5E9), sec = Color(0xFFA7C4B0), dark = true,
-            bgBrush = Brush.linearGradient(listOf(Color(0xFF0A0F1E), Color(0xFF123524))))
-        "brutal" -> p.copy(bg = Color.Black, card = Color(0xFF111111), sub = Color(0xFF1A2E05), pri = Color(0xFFA3E635), onPri = Color.Black, txt = Color.White, sec = Color(0xFFD9F99D), rad = 8, dark = true)
-        "warmcream", "persian" -> p.copy(bg = Color(0xFFFFF8EE), card = Color.White, sub = Color(0xFFFBEEDD), pri = Color(0xFFB5651D), txt = Color(0xFF2B2118), sec = Color(0xFF8A6D4F), dark = false)
-        "matcha", "nowruz" -> p.copy(bg = Color(0xFFF4F8EC), sub = Color(0xFFE3F0D2), pri = Color(0xFF558B2F), txt = Color(0xFF223311), sec = Color(0xFF5F7350), dark = false)
-        "sunset" -> p.copy(bg = Color(0xFFFFF1E6), sub = Color(0xFFFFE0CC), pri = Color(0xFFFF7043), txt = Color(0xFF3E2412), sec = Color(0xFF9C6B4F), dark = false,
-            bgBrush = Brush.linearGradient(listOf(Color(0xFFFDBA74), Color(0xFFF9A8D4), Color(0xFFC4B5FD))))
-        "yalda" -> p.copy(bg = Color(0xFF1A0505), card = Color(0xFF2E0A0A), sub = Color(0xFF3D1212), pri = Color(0xFFF59E0B), onPri = Color.Black, txt = Color(0xFFFFE0E0), sec = Color(0xFFE8A0A0), dark = true)
-        "christmas" -> p.copy(bg = Color(0xFF0B2E1F), card = Color(0xFF123D2A), sub = Color(0xFF1A4D36), pri = Color(0xFFEF4444), txt = Color(0xFFE0F2FE), sec = Color(0xFFA7D7C5), dark = true)
-        "birthday" -> p.copy(bg = Color(0xFFFFF7ED), sub = Color(0xFFFCE7F3), pri = Color(0xFFEC4899), txt = Color(0xFF3A0A1E), sec = Color(0xFF9D5C7A), dark = false)
-        "nordic" -> p.copy(bg = Color(0xFFECEFF4), sub = Color(0xFFE5E9F0), pri = Color(0xFF5E81AC), txt = Color(0xFF2E3440), sec = Color(0xFF6B7686), dark = false)
-        "neumorph" -> p.copy(bg = Color(0xFFF0F3F9), card = Color(0xFFF0F3F9), sub = Color(0xFFD5DAE3), rad = 26, dark = false)
-        else -> p // classic
+        "glass" -> if (!dark) p.copy(card = Color(0xADFFFFFF), sub = Color(0x8CFFFFFF), brd = Color(0xBFFFFFFF), rad = 26,
+            bgBrush = grad(0xFFE0E7FF, 0xFFF3E8FF, 0xFFE0F2FE), elev = 8)
+            else p.copy(card = Color(0x9E181F30), sub = Color(0x8C242E46), brd = Color(0x21FFFFFF), rad = 26,
+            bgBrush = grad(0xFF1E1B4B, 0xFF090D16, 0xFF042F2E), elev = 8)
+        "ios26" -> if (!dark) p.copy(card = Color(0x8FFFFFFF), sub = Color(0x6BFFFFFF), brd = Color(0xC7FFFFFF), rad = 26,
+            bgBrush = grad(0xFFE0ECFF, 0xFFF1E9FF, 0xFFFCE8F3, 0xFFE6F4FE), elev = 10)
+            else p.copy(card = Color(0x851C2234), sub = Color(0x702C354E), brd = Color(0x2EFFFFFF), rad = 26,
+            bgBrush = grad(0xFF1C1B3A, 0xFF0A0E1A, 0xFF071926), elev = 12)
+        "android17" -> if (!dark) p.copy(bg = Color(0xFFF6F7FB), card = Color.White, sub = Color(0xFFECEFF7),
+            brd = Color(0x171B6EF3), rad = 28, elev = 2)
+            else p.copy(bg = Color(0xFF0F1218), card = Color(0xFF171C24), sub = Color(0xFF222936),
+            brd = Color(0x1F94A3B8), rad = 28, elev = 2)
+        "minimal" -> if (!dark) p.copy(bg = Color(0xFFFAFAFA), sub = Color(0xFFF3F4F6), brd = Color(0x24000000), rad = 10, elev = 0)
+            else p.copy(bg = Color(0xFF09090B), card = Color(0xFF111113), sub = Color(0xFF18181B), brd = Color(0x24FFFFFF), rad = 10, elev = 0)
+        "bento" -> if (!dark) p.copy(bg = Color(0xFFECEFF4), sub = Color(0xFFE5E9F0), rad = 30, elev = 6)
+            else p.copy(bg = Color(0xFF0B0E14), card = Color(0xFF161B24), sub = Color(0xFF202734), rad = 30, elev = 6)
+        "neumorph" -> if (!dark) p.copy(bg = Color(0xFFE6E9EF), card = Color(0xFFE6E9EF), sub = Color(0xFFDCE0E8),
+            brd = Color(0xA6FFFFFF), rad = 24, elev = 6)
+            else p.copy(bg = Color(0xFF161920), card = Color(0xFF161920), sub = Color(0xFF1E222B),
+            brd = Color(0x0DFFFFFF), rad = 24, elev = 6)
+        "cyber" -> p.copy(card = Color(0xDB130E26), sub = Color(0xBF221844), brd = Color(0x6B8B5CF6), rad = 16,
+            txt = Color(0xFFF8FAFC), sec = Color(0xFFA5B4FC), dark = true,
+            bgBrush = grad(0xFF090514, 0xFF13092D, 0xFF071A26), elev = 10)
+        "persian" -> if (!dark) p.copy(card = Color(0xFFFCF9F2), sub = Color(0xFFF1E9DA), brd = Color(0x47B4823C), rad = 20,
+            bgBrush = grad(0xFFF5EFE6, 0xFFE8DFD1))
+            else p.copy(card = Color(0xFF1C1712), sub = Color(0xFF292119), brd = Color(0x3DD9A05B), rad = 20,
+            bgBrush = grad(0xFF14110E, 0xFF1F1913))
+        "nordic" -> if (!dark) p.copy(bg = Color(0xFFE8EEF2), card = Color(0xFFF8FAFC), sub = Color(0xFFE2E8F0),
+            brd = Color(0x1A0F172A), rad = 18)
+            else p.copy(bg = Color(0xFF0F172A), card = Color(0xFF1E293B), sub = Color(0xFF334155), brd = Color(0x2694A3B8), rad = 18)
+        "amoled" -> p.copy(bg = Color.Black, card = Color(0xFF0A0A0C), sub = Color(0xFF121216),
+            brd = Color(0x1FFFFFFF), rad = 20, txt = Color.White, sec = Color(0xFF9CA3AF), dark = true, elev = 0)
+        "matcha" -> if (!dark) p.copy(card = Color(0xFFFBFDF9), sub = Color(0xFFEBF2E6), brd = Color(0x293F6212), rad = 22,
+            txt = Color(0xFF1A2E1A), sec = Color(0xFF4B634B), bgBrush = grad(0xFFF2F5EE, 0xFFE4ECE0))
+            else p.copy(card = Color(0xFF162219), sub = Color(0xFF1E2E22), brd = Color(0x2986EFAC), rad = 22,
+            txt = Color(0xFFECFDF5), sec = Color(0xFF86EFAC), bgBrush = grad(0xFF0E1510, 0xFF141F17))
+        "sunset" -> if (!dark) p.copy(card = Color(0xD1FFFFFF), sub = Color(0xBFFFFFE1), brd = Color(0x2EEA580C), rad = 24,
+            txt = Color(0xFF2D1610), sec = Color(0xFF7C4A3A), bgBrush = grad(0xFFFFF1EB, 0xFFFFE4D6, 0xFFF5E6FF))
+            else p.copy(card = Color(0xDB24141E), sub = Color(0xC7341C2A), brd = Color(0x3DFB923C), rad = 24,
+            txt = Color(0xFFFFF7ED), sec = Color(0xFFFDBA74), bgBrush = grad(0xFF1C1018, 0xFF28141E, 0xFF181026))
+        "paper" -> if (!dark) p.copy(bg = Color(0xFFF5F3EE), card = Color(0xFFFCFBF8), sub = Color(0xFFEAE6DC),
+            brd = Color(0xFF262626), rad = 6, txt = Color(0xFF111111), sec = Color(0xFF44403C), elev = 0)
+            else p.copy(bg = Color(0xFF141413), card = Color(0xFF1C1C1A), sub = Color(0xFF262623),
+            brd = Color(0xFFA8A29E), rad = 6, txt = Color(0xFFF5F5F4), sec = Color(0xFFA8A29E), elev = 0)
+        "nowruz" -> if (!dark) p.copy(card = Color(0xDBFFFFFF), sub = Color(0xD1ECFDF5), brd = Color(0x4210B981), rad = 24,
+            pri = Color(0xFF059669), priBg = Color(0x26059669), txt = Color(0xFF064E3B), sec = Color(0xFF047857),
+            bgBrush = grad(0xFFECFDF5, 0xFFFDF2F8, 0xFFFEF9C3))
+            else p.copy(card = Color(0xD60C221B), sub = Color(0xC7143228), brd = Color(0x4234D399), rad = 24,
+            pri = Color(0xFF34D399), priBg = Color(0x2E34D399), txt = Color(0xFFECFDF5), sec = Color(0xFFA7F3D0),
+            bgBrush = grad(0xFF062018, 0xFF1F1020, 0xFF1C1908))
+        "christmas" -> if (!dark) p.copy(card = Color(0xE0FFFFFF), sub = Color(0xB8FEF2F2), brd = Color(0x3DDC2626), rad = 24,
+            pri = Color(0xFFDC2626), priBg = Color(0x24DC2626), txt = Color(0xFF1E293B), sec = Color(0xFF15803D),
+            bgBrush = grad(0xFFFEF2F2, 0xFFF0FDF4, 0xFFEFF6FF))
+            else p.copy(card = Color(0xDB181216), sub = Color(0xCC24181C), brd = Color(0x47F87171), rad = 24,
+            pri = Color(0xFFF87171), priBg = Color(0x2EF87171), txt = Color(0xFFF8FAFC), sec = Color(0xFF86EFAC),
+            bgBrush = grad(0xFF1C0A0C, 0xFF081F15, 0xFF0B1324))
+        "yalda" -> p.copy(card = Color(0xDB260C16), sub = Color(0xC23A1220), brd = Color(0x57F43F5E), rad = 22,
+            pri = Color(0xFFFB7185), priBg = Color(0x2EFB7185), txt = Color(0xFFFFF1F2), sec = Color(0xFFFDA4AF),
+            dark = true, bgBrush = grad(0xFF2A0812, 0xFF140914, 0xFF0A1F18), elev = 10)
+        "birthday" -> if (!dark) p.copy(card = Color(0xDBFFFFFF), sub = Color(0xD1FAF5FF), brd = Color(0x42D946EF), rad = 26,
+            pri = Color(0xFFD946EF), priBg = Color(0x26D946EF), txt = Color(0xFF3B0764), sec = Color(0xFF9333EA),
+            bgBrush = grad(0xFFFDF4FF, 0xFFFFF7ED, 0xFFEFF6FF))
+            else p.copy(card = Color(0xDB20102E), sub = Color(0xC7301642), brd = Color(0x4DE879F9), rad = 26,
+            pri = Color(0xFFE879F9), priBg = Color(0x2EE879F9), txt = Color(0xFFFAF5FF), sec = Color(0xFFF0ABFC),
+            bgBrush = grad(0xFF1F0B2E, 0xFF26121A, 0xFF111834))
+        "glassdark" -> p.copy(card = Color(0x14FFFFFF), sub = Color(0x0DFFFFFF), brd = Color(0x40C6FF00), rad = 22,
+            pri = Color(0xFFC6FF00), priBg = Color(0x26C6FF00), onPri = Color.Black,
+            txt = Color(0xFFF8FAFC), sec = Color(0xFFA7F3D0), dark = true,
+            bgBrush = grad(0xFF0A0F1E, 0xFF123524), elev = 12)
+        "warmcream" -> if (!dark) p.copy(card = Color(0xFFFFFDF8), sub = Color(0xFFF7E8D4), brd = Color(0x38B45309), rad = 20,
+            pri = Color(0xFFC2410C), priBg = Color(0x1FC2410C), txt = Color(0xFF3B2314), sec = Color(0xFF92600F),
+            bgBrush = grad(0xFFFFF8EE, 0xFFFBEEDD))
+            else p.copy(card = Color(0xE63B2314), sub = Color(0xCC503219), brd = Color(0x4DF59E0B), rad = 20,
+            pri = Color(0xFFF59E0B), priBg = Color(0x29F59E0B), txt = Color(0xFFFFF7ED), sec = Color(0xFFFCD34D),
+            bgBrush = grad(0xFF241407, 0xFF33200E))
+        "brutal" -> p.copy(bg = Color.Black, card = Color(0xFF0A0A0A), sub = Color(0xFF161616),
+            brd = Color(0xFFC6FF00), rad = 4, pri = Color(0xFFC6FF00), priBg = Color(0x2EC6FF00),
+            onPri = Color.Black, txt = Color.White, sec = Color(0xFFC6FF00), dark = true, elev = 0)
+        else -> p // classic: :root / dark verbatim
     }
     return p
 }
@@ -121,6 +193,12 @@ val webUiStyles = listOf(
     "warmcream" to "روشن و گرم (Warm Cream)", "brutal" to "جسورانه (Brutal)",
     "birthday" to "🎂 جشن تولد"
 )
+
+/** COLORS accent pairs (light/dark) from web app.js applyCfg */
+val accentPairs = listOf(
+    Color(0xFF1B6EF3) to Color(0xFF6EA8FF), Color(0xFF0D9488) to Color(0xFF2DD4BF),
+    Color(0xFF7C3AED) to Color(0xFFA78BFA), Color(0xFFE11D48) to Color(0xFFFB7185),
+    Color(0xFFD97706) to Color(0xFFFBBF24), Color(0xFF16A34A) to Color(0xFF4ADE80))
 
 fun tr(lang: String, fa: String, ku: String, en: String) = when (lang) { "ku" -> ku; "en" -> en; else -> fa }
 
@@ -148,10 +226,11 @@ class AppState(val ctx: Context) {
     var themeMode by mutableStateOf(np.getString("theme_mode", "auto") ?: "auto") // auto/light/dark like web
     var uiStyle by mutableStateOf(np.getString("ui_style", "android17") ?: "android17")
     var fontName by mutableStateOf(np.getString("font", "vazirmatn") ?: "vazirmatn")
+    var accent by mutableIntStateOf(np.getInt("accent", 0))
     var fontPct by mutableIntStateOf(NativeCalendarLogic.clampFontScalePct(prefs.getInt("font_scale", 0).let { if (it == 0) 100 else it }))
     fun save() {
         np.edit().putString("lang", lang).putString("theme_mode", themeMode)
-            .putString("ui_style", uiStyle).putString("font", fontName).apply()
+            .putString("ui_style", uiStyle).putString("font", fontName).putInt("accent", accent).apply()
         prefs.edit().putInt("font_scale", fontPct).apply()
         try { IconUpdater.updatePreferencesAndIcon(ctx, null, lang) } catch (_: Exception) {}
     }
@@ -162,11 +241,14 @@ fun NativeApp() {
     val ctx = LocalContext.current
     val st = remember { AppState(ctx) }
     val sysDark = isSystemInDarkTheme()
-    val dark = when (st.themeMode) { "dark" -> true; "light" -> false; else -> sysDark }
-    val pal = webPalette(dark, st.uiStyle)
+    val darkOnly = st.uiStyle in listOf("cyber", "amoled", "yalda", "glassdark", "brutal")
+    val dark = darkOnly || when (st.themeMode) { "dark" -> true; "light" -> false; else -> sysDark }
+    val festive = st.uiStyle in listOf("nowruz", "christmas", "yalda", "birthday")
+    val accent = accentPairs[st.accent.coerceIn(0, 5)].let { if (dark) it.second else it.first }
+    val pal = webPalette(dark, st.uiStyle).let { if (festive) it else it.copy(pri = accent, priBg = accent.copy(alpha = 0.15f)) }
     val scheme = if (pal.dark) darkColorScheme(primary = pal.pri, onPrimary = pal.onPri, background = pal.bg, surface = pal.card, onSurface = pal.txt, error = pal.hol)
         else lightColorScheme(primary = pal.pri, onPrimary = pal.onPri, background = pal.bg, surface = pal.card, onSurface = pal.txt, error = pal.hol)
-    val font = if (st.fontName == "iransans") Shabnam else Vazirmatn
+    val font = webFont(st.fontName)
     MaterialTheme(colorScheme = scheme, typography = Typography().let { t ->
         Typography(
             displayLarge = t.displayLarge.copy(fontFamily = font), headlineMedium = t.headlineMedium.copy(fontFamily = font),
@@ -182,6 +264,35 @@ fun NativeApp() {
         ) {
             Box(Modifier.fillMaxSize().then(if (pal.bgBrush != null) Modifier.background(pal.bgBrush) else Modifier.background(pal.bg))) {
                 Box(Modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.TopCenter) { Box(Modifier.fillMaxHeight().widthIn(max = 460.dp).fillMaxWidth()) { WebShell(st, pal) } }
+                // #smartSplash: bg, gap15, emblem 76 rad22 #1F2B3B, title 18.5/800,
+                // sub 12/600 sec, bar 82x3.5; hide after 180ms, fade .32s scale1.02
+                var splash by remember { mutableStateOf(true) }
+                LaunchedEffect(Unit) { delay(650); splash = false }
+                AnimatedVisibility(splash, exit = fadeOut(tween(320)) + scaleOut(tween(320), targetScale = 1.02f)) {
+                    Column(Modifier.fillMaxSize()
+                        .then(if (pal.bgBrush != null) Modifier.background(pal.bgBrush) else Modifier.background(pal.bg)),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(15.dp, Alignment.CenterVertically)) {
+                        Box(Modifier.size(76.dp).shadow(14.dp, RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(22.dp)).background(Color(0xFF1F2B3B)),
+                            contentAlignment = Alignment.Center) {
+                            WebSvgIcon(WebIcon.CALENDAR, Color.White, 46.dp)
+                        }
+                        Text(tr(st.lang, "تقویم هوشمند • Smart Cal", "ڕۆژژمێری زیرەک • Smart Cal", "Smart Cal"),
+                            fontSize = 18.5.sp, fontWeight = FontWeight.ExtraBold, color = pal.txt)
+                        Text(tr(st.lang, "تقویم هوشمند جامع", "ڕۆژژمێری زیرەکی گشتی", "Smart All-in-One Calendar"),
+                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = pal.sec,
+                            modifier = Modifier.offset(y = (-9).dp))
+                        val slide = rememberInfiniteTransition(label = "splashBar")
+                        val slideX by slide.animateFloat(-36f, 82f,
+                            infiniteRepeatable(tween(850, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))), label = "slide")
+                        Box(Modifier.width(82.dp).height(3.5.dp).clip(RoundedCornerShape(99.dp))
+                            .background(Color(0x3864748B))) {
+                            Box(Modifier.offset(x = slideX.dp).width(36.dp).fillMaxHeight()
+                                .clip(RoundedCornerShape(99.dp)).background(pal.pri))
+                        }
+                    }
+                }
             }
         }
     }
@@ -189,32 +300,53 @@ fun NativeApp() {
 
 // ---- Web component primitives (.card, .ibtn, .pill, .seg, .fchip, .pbtn, .sheet) ----
 @Composable
-fun WebCard(pal: WebPalette, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(pal.rad.dp)).background(pal.card)
-        .border(1.dp, pal.brd, RoundedCornerShape(pal.rad.dp)).padding(15.dp),
+fun WebCard(pal: WebPalette, modifier: Modifier = Modifier, pad: Int = 15, content: @Composable ColumnScope.() -> Unit) {
+    // .card calFadeUp .4s ease both (y10->0, opacity 0->1)
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val fade by animateFloatAsState(if (shown) 1f else 0f, tween(400), label = "cardFade")
+    Column(modifier.fillMaxWidth().graphicsLayer { alpha = fade; translationY = (1f - fade) * 10f }.shadow(pal.elev.dp, RoundedCornerShape(pal.rad.dp))
+        .clip(RoundedCornerShape(pal.rad.dp)).background(pal.card)
+        .border(if (pal.ui == "brutal") 2.dp else 1.dp, pal.brd, RoundedCornerShape(pal.rad.dp)).padding(pad.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
 }
 
 @Composable
-fun IBnt(pal: WebPalette, text: String, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
-    Box(modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(12.dp))
-        .background(if (primary) pal.pri else pal.card)
-        .border(1.dp, if (primary) pal.pri else pal.brd, RoundedCornerShape(12.dp))
-        .clickable { onClick() }.padding(horizontal = 9.dp, vertical = 6.dp)
-        .semantics { contentDescription = text }, contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (primary) pal.onPri else pal.txt,
+fun IBnt(pal: WebPalette, text: String, modifier: Modifier = Modifier, primary: Boolean = false,
+         icon: WebIcon? = null, bar: Boolean = false, onClick: () -> Unit) {
+    // .ibtn: h32 pad0/8 rad11 fs11.5 w700 gap4; .bar .ibtn h36 pad0/7 rad12 fs10.8
+    // ios26: rad999; android17: rad16 bg sub no border; bento rad18; minimal rad7
+    val rad = when (pal.ui) { "ios26" -> 999; "android17" -> 16; "bento" -> 18; "minimal" -> 7; else -> if (bar) 12 else 11 }
+    val bg = when { primary -> pal.pri; pal.ui == "android17" -> pal.sub; else -> pal.card }
+    val fg = if (primary) pal.onPri else pal.txt
+    Row(modifier.height(if (bar) 36.dp else 32.dp).clip(RoundedCornerShape(rad.dp)).background(bg)
+        .then(if (pal.ui == "android17" && !primary) Modifier else Modifier.border(1.dp, if (primary) pal.pri else pal.brd, RoundedCornerShape(rad.dp)))
+        .clickable { onClick() }.padding(horizontal = if (bar) 7.dp else 8.dp)
+        .semantics { contentDescription = text },
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) WebSvgIcon(icon, fg, if (bar) 14.dp else 15.dp)
+        if (text.isNotEmpty()) Text(text, fontSize = if (bar) 10.8.sp else 11.5.sp, fontWeight = FontWeight.Bold, color = fg,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 fun Seg(pal: WebPalette, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.clip(RoundedCornerShape(11.dp)).background(pal.sub).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    // .seg pad3 rad11 gap2; button pad4/10 rad8 fs12 w700; act card/pri
+    // ios26/android17: rad999; android17 act = pri/onpri
+    val pill = pal.ui in listOf("ios26", "android17")
+    Row(Modifier.clip(RoundedCornerShape(if (pill) 999.dp else 11.dp)).background(pal.sub)
+        .then(if (pal.ui == "ios26") Modifier.border(1.dp, pal.brd, RoundedCornerShape(999.dp)) else Modifier)
+        .padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         options.forEachIndexed { i, o ->
-            Box(Modifier.clip(RoundedCornerShape(8.dp)).background(if (i == selected) pal.card else Color.Transparent)
-                .clickable { onSelect(i) }.padding(horizontal = 10.dp, vertical = 5.dp)
+            val act = i == selected
+            val bg = when { !act -> Color.Transparent; pal.ui == "android17" -> pal.pri; else -> pal.card }
+            val fg = when { !act -> pal.sec; pal.ui == "android17" -> pal.onPri; else -> pal.pri }
+            Box(Modifier.clip(RoundedCornerShape(if (pill) 999.dp else 8.dp)).background(bg)
+                .clickable { onSelect(i) }.padding(horizontal = 10.dp, vertical = 4.dp)
                 .semantics { contentDescription = o }) {
-                Text(o, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (i == selected) pal.pri else pal.sec)
+                Text(o, fontSize = 12.sp, fontWeight = if (pal.ui == "android17") FontWeight.ExtraBold else FontWeight.Bold, color = fg)
             }
         }
     }
@@ -222,22 +354,29 @@ fun Seg(pal: WebPalette, options: List<String>, selected: Int, onSelect: (Int) -
 
 @Composable
 fun FChip(pal: WebPalette, text: String, active: Boolean, onClick: () -> Unit) {
-    Box(Modifier.clip(RoundedCornerShape(99.dp)).background(if (active) pal.priBg else pal.sub)
+    Box(Modifier.clip(RoundedCornerShape(99.dp)).background(if (active) pal.pri else pal.sub)
         .border(1.dp, if (active) pal.pri else pal.brd, RoundedCornerShape(99.dp))
-        .clickable { onClick() }.padding(horizontal = 11.dp, vertical = 6.dp)) {
-        Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (active) pal.pri else pal.sec)
+        .clickable { onClick() }.padding(horizontal = 10.dp, vertical = 5.dp)) {
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (active) pal.onPri else pal.sec)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WebSheet(pal: WebPalette, title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = onClose, containerColor = pal.card, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = pal.card, shape = RoundedCornerShape(topStart = (when (pal.ui) { "ios26" -> 34; "android17" -> 32; else -> 24 }).dp, topEnd = (when (pal.ui) { "ios26" -> 34; "android17" -> 32; else -> 24 }).dp), dragHandle = null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.txt)
-                IBnt(pal, "✕") { onClose() }
+            if (pal.ui in listOf("ios26", "android17")) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(if (pal.ui == "ios26") 40.dp else 36.dp).height(if (pal.ui == "ios26") 5.dp else 4.dp)
+                    .clip(RoundedCornerShape(99.dp)).background(pal.sec.copy(alpha = .4f)))
+            }
+            Column {
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.txt, modifier = Modifier.weight(1f))
+                    IBnt(pal, "", icon = WebIcon.X) { onClose() }
+                }
+                HorizontalDivider(color = pal.brd)
             }
             content()
         }
@@ -247,10 +386,10 @@ fun WebSheet(pal: WebPalette, title: String, onClose: () -> Unit, content: @Comp
 @Composable
 fun WebField(pal: WebPalette, value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
     OutlinedTextField(value, onChange, label = { Text(label, fontSize = 12.sp) }, modifier = modifier,
-        shape = RoundedCornerShape(12.dp), singleLine = true,
+        shape = RoundedCornerShape(11.dp), singleLine = true,
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = pal.pri, unfocusedBorderColor = pal.brd,
             focusedTextColor = pal.txt, unfocusedTextColor = pal.txt, focusedLabelColor = pal.pri, unfocusedLabelColor = pal.sec,
-            focusedContainerColor = pal.card, unfocusedContainerColor = pal.card))
+            focusedContainerColor = pal.sub, unfocusedContainerColor = pal.sub))
 }
 
 // ---- Shell: .bar top + .view + .nav bottom (4 tabs like web) ----
@@ -264,53 +403,79 @@ fun WebShell(st: AppState, pal: WebPalette) {
     val notesCount = remember(tab) { NotesStore.load(ctx).size }
     Column(Modifier.fillMaxSize()) {
         // .bar
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 0.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.height(36.dp).clip(RoundedCornerShape(99.dp)).background(pal.priBg)
-                .border(1.dp, pal.pri.copy(alpha = .25f), RoundedCornerShape(99.dp))
+            Box(Modifier.height(36.dp).clip(RoundedCornerShape((if (pal.ui == "android17") 16 else 99).dp)).background(pal.priBg)
+                .then(if (pal.ui == "android17") Modifier else Modifier.border(1.dp, pal.pri.copy(alpha = .22f), RoundedCornerShape(99.dp)))
                 .clickable { tab = 0; goTodayTick++ }.padding(horizontal = 11.dp)
                 .semantics { contentDescription = tr(st.lang, "بازگشت به تاریخ امروز", "گەڕانەوە بۆ ئەمڕۆ", "Back to today") },
                 contentAlignment = Alignment.Center) {
-                Text("📅 ${tr(st.lang, "امروز", "ئەمڕۆ", "Today")} ${locNum(st.lang, today.day)} ${jalaliMonth(st.lang, today.month)}",
-                    fontSize = 11.2.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri, maxLines = 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    WebSvgIcon(WebIcon.CALENDAR_DOT, pal.pri, 14.dp)
+                    Text("${tr(st.lang, "امروز", "ئەمڕۆ", "Today")} ${locNum(st.lang, today.day)} ${jalaliMonth(st.lang, today.month)}",
+                        fontSize = 11.2.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri, maxLines = 1)
+                }
             }
-            IBnt(pal, "🔍 ${tr(st.lang, "جستجو", "گەڕان", "Search")}", Modifier.weight(1f)) { sheet = "search" }
-            IBnt(pal, "${tr(st.lang, "ابزارها", "ئامرازەکان", "Tools")} ▾", Modifier.weight(1f)) { sheet = "tools" }
-            IBnt(pal, "🎨 ${tr(st.lang, "طراحی", "دیزاین", "Design")}", Modifier.weight(1f)) { sheet = "style" }
-            IBnt(pal, "⚙️ ${tr(st.lang, "تنظیمات", "ڕێکخستن", "Settings")}", Modifier.weight(1f)) { sheet = "settings" }
+            IBnt(pal, tr(st.lang, "جستجو", "گەڕان", "Search"), Modifier.weight(1f), icon = WebIcon.SEARCH, bar = true) { sheet = "search" }
+            IBnt(pal, tr(st.lang, "ابزارها", "ئامرازەکان", "Tools"), Modifier.weight(1f), icon = WebIcon.REPEAT, bar = true) { sheet = "tools" }
+            IBnt(pal, tr(st.lang, "طراحی", "دیزاین", "Design"), Modifier.weight(1f), icon = WebIcon.PALETTE, bar = true) { sheet = "style" }
+            IBnt(pal, tr(st.lang, "تنظیمات", "ڕێکخستن", "Settings"), Modifier.weight(1f), icon = WebIcon.SETTINGS, bar = true) { sheet = "settings" }
         }
-        Box(Modifier.weight(1f)) {
-            when (tab) {
+        AnimatedContent(tab, Modifier.weight(1f).padding(top = 12.dp),
+            transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(220)) { 7 }) togetherWith fadeOut(tween(120)) },
+            label = "tab") { tab -> when (tab) {
                 0 -> CalView(st, pal, goTodayTick) { sheet = it }
                 1 -> MarketView(st, pal)
                 2 -> FalView(st, pal)
                 else -> NotesView(st, pal)
-            }
-        }
-        // .nav
-        Column(Modifier.fillMaxWidth().background(pal.card).navigationBarsPadding()) {
-            HorizontalDivider(color = pal.brd)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                val nav = listOf(
-                    "📅" to tr(st.lang, "تقویم", "ڕۆژژمێر", "Calendar"),
-                    "🪙" to tr(st.lang, "دارایی‌ها", "سامانەکان", "Assets"),
-                    "✨" to tr(st.lang, "طالع و فال", "فال", "Horoscope"),
-                    "📝" to tr(st.lang, "یادداشت‌ها", "تێبینییەکان", "Notes")
-                )
-                nav.forEachIndexed { i, (ico, label) ->
-                    Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                        .background(if (tab == i) pal.priBg else Color.Transparent)
-                        .clickable { tab = i }.padding(vertical = 6.dp)
-                        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box {
-                                Text(ico, fontSize = 17.sp)
-                                if (i == 3 && notesCount > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-4).dp)
-                                    .clip(CircleShape).background(pal.hol).padding(horizontal = 4.dp)) {
-                                    Text(locNum(st.lang, notesCount), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            } }
+        // .nav floating liquid-glass pill (v72 overrides): left/right14 bottom10,
+        // maxW432, pad5, rad999, card82%, border txt11%, sliding active pill
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+            contentAlignment = Alignment.Center) {
+            BoxWithConstraints(Modifier.widthIn(max = 432.dp).fillMaxWidth()
+                .shadow(12.dp, RoundedCornerShape(999.dp))
+                .clip(RoundedCornerShape(999.dp)).background(pal.card.copy(alpha = .82f))
+                .border(1.dp, pal.txt.copy(alpha = .11f), RoundedCornerShape(999.dp)).padding(5.dp)) {
+                val itemW = maxWidth / 4
+                val pillX by animateDpAsState(itemW * (if (st.lang == "en") tab else 3 - tab),
+                    tween(360, easing = CubicBezierEasing(0.22f, 1.16f, 0.36f, 1f)), label = "navPill")
+                Box(Modifier.offset(x = pillX).width(itemW).height(52.dp)
+                    .clip(RoundedCornerShape(999.dp)).background(pal.pri.copy(alpha = .16f))
+                    .border(1.dp, pal.pri.copy(alpha = .26f), RoundedCornerShape(999.dp)))
+                Row(Modifier.fillMaxWidth()) {
+                    val nav = listOf(
+                        WebIcon.CALENDAR to tr(st.lang, "تقویم", "ڕۆژژمێر", "Calendar"),
+                        WebIcon.COINS to tr(st.lang, "دارایی‌ها", "سامانەکان", "Assets"),
+                        WebIcon.SPARKLE to tr(st.lang, "طالع و فال", "فال", "Horoscope"),
+                        WebIcon.NOTE to tr(st.lang, "یادداشت‌ها", "تێبینییەکان", "Notes")
+                    )
+                    nav.forEachIndexed { i, (ico, label) ->
+                        val act = tab == i
+                        val fg = if (act) pal.pri else pal.sec
+                        Box(Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(999.dp))
+                            .clickable { tab = i }
+                            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Box {
+                                    // android17: icon in 48x28 pri-bg pill when active
+                                    if (pal.ui == "android17") Box(Modifier.width(48.dp).height(28.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (act) pal.priBg else Color.Transparent),
+                                        contentAlignment = Alignment.Center) { WebSvgIcon(ico, fg, 20.dp) }
+                                    else WebSvgIcon(ico, fg, 20.dp,
+                                        Modifier.graphicsLayer { if (act) { translationY = -1f; scaleX = 1.06f; scaleY = 1.06f } })
+                                    if (i == 3 && notesCount > 0) Box(Modifier.align(Alignment.TopEnd)
+                                        .offset(x = 14.dp, y = (-2).dp).heightIn(min = 16.dp).widthIn(min = 16.dp)
+                                        .clip(RoundedCornerShape(999.dp)).background(pal.hol)
+                                        .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                                        Text(locNum(st.lang, notesCount), fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                    }
                                 }
+                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
                             }
-                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (tab == i) pal.pri else pal.sec)
                         }
                     }
                 }
@@ -327,7 +492,7 @@ fun WebShell(st: AppState, pal: WebPalette) {
 
 @Composable
 fun StyleSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
-    WebSheet(pal, "🎨 ${tr(st.lang, "طراحی، زبان، فونت و پوسته", "دیزاین و زمان و فۆنت", "Design, language, font & theme")}", onClose) {
+    WebSheet(pal, "${tr(st.lang, "طراحی، زبان، فونت و پوسته", "دیزاین و زمان و فۆنت", "Design, language, font & theme")}", onClose) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("🌗 ${tr(st.lang, "حالت پوسته", "دۆخی ڕووکار", "Theme mode")}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
@@ -340,9 +505,23 @@ fun StyleSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
             }
         }
         Text("🔤 ${tr(st.lang, "فونت برنامه", "فۆنت", "Font")}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FChip(pal, "۱. وزیرمتن (Vazirmatn)", st.fontName == "vazirmatn") { st.fontName = "vazirmatn"; st.save() }
-            FChip(pal, "۲. شبنم (Shabnam)", st.fontName == "iransans") { st.fontName = "iransans"; st.save() }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                "vazirmatn" to "۱. وزیرمتن + اینتر (Vazirmatn)",
+                "iransans" to "۲. شبنم / ایران‌سنس (Shabnam & IRANSans)",
+                "estedad" to "۳. آی‌بی‌ام پلکس (IBM Plex Sans Arabic)",
+                "sahel" to "۴. ساحل (Sahel)",
+                "notosans" to "۵. نوتو سنس (Noto Sans Arabic)",
+                "notonaskh" to "۶. نوتو نسخ اصیل (Noto Naskh)",
+                "dastkhat" to "۷. کایرو / ریدکس (Cairo & Readex Pro)"
+            ).chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { (id, label) ->
+                        Box(Modifier.weight(1f)) { FChip(pal, label, st.fontName == id) { st.fontName = id; st.save() } }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
         Text("${tr(st.lang, "اندازه فونت", "قەبارەی فۆنت", "Font size")}: ${locNum(st.lang, st.fontPct)}٪", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
         Slider(value = st.fontPct.toFloat(), onValueChange = { st.fontPct = NativeCalendarLogic.clampFontScalePct(it.toInt()); st.save() },
@@ -350,16 +529,37 @@ fun StyleSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             listOf(92, 100, 108, 116).forEach { p -> FChip(pal, locDigits(st.lang, "$p٪"), st.fontPct == p) { st.fontPct = p; st.save() } }
         }
+        Text(tr(st.lang, "رنگ تأکیدی", "ڕەنگی سەرەکی", "Accent color"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            accentPairs.forEachIndexed { i, pair ->
+                val c = if (pal.dark) pair.second else pair.first
+                Box(Modifier.size(32.dp).clip(CircleShape).background(c)
+                    .border(if (st.accent == i) 2.dp else 0.dp, if (st.accent == i) pal.txt else Color.Transparent, CircleShape)
+                    .clickable { st.accent = i; st.save() }
+                    .semantics { contentDescription = "accent $i" })
+            }
+        }
         Text(tr(st.lang, "سبک طراحی", "ستایلی دیزاین", "UI style"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
-        LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(webUiStyles.chunked(2)) { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { (id, name) ->
                         val p2 = webPalette(pal.dark, id)
-                        Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(p2.bg)
-                            .border(if (st.uiStyle == id) 2.dp else 1.dp, if (st.uiStyle == id) pal.pri else pal.brd, RoundedCornerShape(14.dp))
-                            .clickable { st.uiStyle = id; st.save() }.padding(10.dp)) {
-                            Text(name, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p2.txt, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                            .background(if (st.uiStyle == id) pal.priBg else pal.sub)
+                            .border(2.dp, if (st.uiStyle == id) pal.pri else Color.Transparent, RoundedCornerShape(16.dp))
+                            .clickable { st.uiStyle = id; st.save() }.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(Modifier.fillMaxWidth().height(38.dp).clip(RoundedCornerShape(10.dp))
+                                .background(p2.bgBrush ?: Brush.linearGradient(listOf(p2.bg, p2.sub)))
+                                .border(1.dp, pal.brd, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                listOf(p2.pri, p2.hol, p2.grn).forEach { c ->
+                                    Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(c))
+                                }
+                            }
+                            Text(name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.txt, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -374,14 +574,14 @@ fun SettingsSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var msg by remember { mutableStateOf("") }
-    WebSheet(pal, "⚙️ ${tr(st.lang, "تنظیمات، زبان و اعلان", "ڕێکخستن", "Settings")}", onClose) {
+    WebSheet(pal, "${tr(st.lang, "تنظیمات، زبان و اعلان", "ڕێکخستن", "Settings")}", onClose) {
         Text("🌐 ${tr(st.lang, "زبان برنامه", "زمان", "Language")}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
         Seg(pal, listOf("🇮🇷 فارسی", "☀️ کوردی", "🇬🇧 English"), listOf("fa", "ku", "en").indexOf(st.lang)) { st.lang = listOf("fa", "ku", "en")[it]; st.save() }
         Text("${tr(st.lang, "اندازه فونت", "قەبارەی فۆنت", "Font size")}: ${locNum(st.lang, st.fontPct)}٪ — ${tr(st.lang, "نیتیو ذخیره می‌شود و بعد از بستن کامل هم می‌ماند", "دەمێنێتەوە", "saved natively")}",
             fontSize = 12.sp, color = pal.sec)
         Slider(value = st.fontPct.toFloat(), onValueChange = { st.fontPct = NativeCalendarLogic.clampFontScalePct(it.toInt()); st.save() },
             valueRange = 90f..118f, steps = 27, colors = SliderDefaults.colors(thumbColor = pal.pri, activeTrackColor = pal.pri))
-        IBnt(pal, "🔄 ${tr(st.lang, "بروزرسانی مناسبت‌ها", "نوێکردنەوەی بۆنەکان", "Update occasions")}", Modifier.fillMaxWidth()) {
+        IBnt(pal, tr(st.lang, "بروزرسانی مناسبت‌ها", "نوێکردنەوەی بۆنەکان", "Update occasions"), Modifier.fillMaxWidth(), icon = WebIcon.REFRESH) {
             scope.launch {
                 val txt = withContext(Dispatchers.IO) { fetchHolidaysOnline() }
                 if (txt != null) { st.np.edit().putString("holidays_json", txt).apply(); msg = tr(st.lang, "تعطیلات به‌روز شد ✅", "نوێ کرایەوە ✅", "Updated ✅") }
@@ -415,7 +615,7 @@ fun SearchSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
     val notes = remember { NotesStore.load(ctx) }
     val holidays = remember { HolidayData.load(ctx) }
     val today = remember { JalaliHelper.todayJalali() }
-    WebSheet(pal, "🔍 ${tr(st.lang, "جستجوی سراسری", "گەڕانی گشتی", "Global search")}", onClose) {
+    WebSheet(pal, "${tr(st.lang, "جستجوی سراسری", "گەڕانی گشتی", "Global search")}", onClose) {
         WebField(pal, q, { q = it }, tr(st.lang, "جستجو در یادداشت‌ها و تعطیلات", "بگەڕێ", "Search notes & holidays"), Modifier.fillMaxWidth())
         if (q.isNotBlank()) {
             notes.filter { it.title.contains(q) || it.body.contains(q) }.forEach {
@@ -433,7 +633,7 @@ fun SearchSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
 @Composable
 fun ToolsSheet(st: AppState, pal: WebPalette, onClose: () -> Unit) {
     var tool by remember { mutableIntStateOf(0) }
-    WebSheet(pal, "🧰 ${tr(st.lang, "ابزارهای تاریخ", "ئامرازەکانی بەروار", "Date tools")}", onClose) {
+    WebSheet(pal, "${tr(st.lang, "ابزارهای تاریخ", "ئامرازەکانی بەروار", "Date tools")}", onClose) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(tr(st.lang, "مبدل و فاصله", "گۆڕین", "Converter"), tr(st.lang, "پرش به تاریخ", "بازدان", "Jump"),
                 tr(st.lang, "محاسبه سن", "تەمەن", "Age"), tr(st.lang, "ساعت جهانی", "کاتژمێری جیهانی", "World clock"))
@@ -560,12 +760,36 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
         if (!fullscreen) {
+            // todayBriefingBar: pad8/12 rad14 card/brd, chips pad2/8 rad99 sub 11.5/700
+            val todayNotes = notes.count { it.dateKey == "${today.year}-${today.month}-${today.day}" && !it.done }
+            val todayHol = holidays.entriesFor(today.year, today.month, today.day)
+            if (todayNotes > 0 || todayHol.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth().shadow(pal.elev.dp, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp)).background(pal.card)
+                    .border(1.dp, pal.brd, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (todayNotes > 0) Box(Modifier.clip(RoundedCornerShape(99.dp)).background(pal.priBg)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("📝 ${locNum(st.lang, todayNotes)} ${tr(st.lang, "یادداشت باز امروز", "تێبینی کراوەی ئەمڕۆ", "open note(s) today")}",
+                            fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = pal.pri)
+                    }
+                    todayHol.take(2).forEach { e ->
+                        Box(Modifier.clip(RoundedCornerShape(99.dp))
+                            .background(if (e.isHoliday) pal.holBg else pal.sub)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text(e.title, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+                                color = if (e.isHoliday) pal.hol else pal.sec, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
             item { WeatherCard(st, pal) }
             item {
                 // .prayer-card
                 WebCard(pal) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("🕌 ${tr(st.lang, "اوقات شرعی امروز", "کاتەکانی نوێژ", "Prayer times")}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+                        Text("🕌 ${tr(st.lang, "اوقات شرعی امروز", "کاتەکانی نوێژ", "Prayer times")}", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = pal.txt)
                         Text("📍 ${st.np.getString("city", "تهران")}", fontSize = 12.sp, color = pal.sec)
                     }
                     sunTimes(st.lang).chunked(3).forEach { row ->
@@ -595,23 +819,23 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                 }
             }
         }
-        // .card.cal-card
+        // .card.cal-card padding 11 12
         item {
-            WebCard(pal) {
+            WebCard(pal, pad = 12) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Seg(pal, listOf(tr(st.lang, "ماهانه", "مانگانە", "Monthly"), tr(st.lang, "سالانه", "ساڵانە", "Yearly")),
                         if (modeYear) 1 else 0) { modeYear = it == 1 }
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        IBnt(pal, "📅⇄") { calType = (calType + 1) % 3 }
-                        IBnt(pal, "↩ ${tr(st.lang, "برو به امروز", "بڕۆ بۆ ئەمڕۆ", "Go to today")}", primary = true) {
+                        IBnt(pal, "", icon = WebIcon.CYCLE_CAL) { calType = (calType + 1) % 3 }
+                        IBnt(pal, tr(st.lang, "برو به امروز", "بڕۆ بۆ ئەمڕۆ", "Go to today"), primary = true, icon = WebIcon.UNDO) {
                             year = today.year; month = today.month; selected = today.day
                         }
-                        IBnt(pal, "⛶ ${tr(st.lang, "تمام‌صفحه", "تەواو", "Full")}") { fullscreen = !fullscreen }
+                        IBnt(pal, tr(st.lang, "تمام‌صفحه", "تەواو", "Full"), icon = WebIcon.EXPAND) { fullscreen = !fullscreen }
                     }
                 }
                 // .mhead
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    IBnt(pal, "›") { if (modeYear) year-- else { val (y, m) = NativeCalendarLogic.shiftMonth(year, month, -1); year = y; month = m } }
+                    IBnt(pal, "", icon = WebIcon.CHEV_RIGHT) { if (modeYear) year-- else { val (y, m) = NativeCalendarLogic.shiftMonth(year, month, -1); year = y; month = m } }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val title = when (calType) {
                             1 -> "${kurdishMonth(st.lang, month)} ${locNum(st.lang, year + 1321)}"
@@ -623,18 +847,39 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                         Text("${gregorianMonth(st.lang, g1.month)} ${locNum(st.lang, g1.year)} • ${kurdishMonth(st.lang, month)} ${locNum(st.lang, year + 1321)}",
                             fontSize = 12.sp, color = pal.sec)
                     }
-                    IBnt(pal, "‹") { if (modeYear) year++ else { val (y, m) = NativeCalendarLogic.shiftMonth(year, month, 1); year = y; month = m } }
+                    IBnt(pal, "", icon = WebIcon.CHEV_LEFT) { if (modeYear) year++ else { val (y, m) = NativeCalendarLogic.shiftMonth(year, month, 1); year = y; month = m } }
                 }
                 if (modeYear) {
+                    // .yr-grid 3col gap8, .yr-m sub rad14 pad8/6, title12/700 pri, mini 11.5
                     (1..12).chunked(3).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { m ->
-                                Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                    .background(if (m == month) pal.priBg else pal.sub)
-                                    .clickable { month = m; modeYear = false }.padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center) {
-                                    Text(jalaliMonth(st.lang, m), fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                                        color = if (m == month) pal.pri else pal.txt)
+                                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(pal.sub)
+                                    .border(1.5.dp, if (m == month) pal.pri else Color.Transparent, RoundedCornerShape(14.dp))
+                                    .clickable { month = m; modeYear = false }
+                                    .padding(horizontal = 6.dp, vertical = 8.dp)) {
+                                    Text(jalaliMonth(st.lang, m), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                        color = pal.pri, textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp))
+                                    val off = NativeCalendarLogic.firstDayOffset(year, m)
+                                    val days = NativeCalendarLogic.monthCells(year, m)
+                                    (List(off) { null } + days).chunked(7).forEach { wk ->
+                                        Row(Modifier.fillMaxWidth()) {
+                                            wk.forEach { c ->
+                                                val isT = c != null && year == today.year && m == today.month && c.jalaliDay == today.day
+                                                val hol = c != null && (c.isFriday || holidays.entriesFor(year, m, c.jalaliDay).any { it.isHoliday })
+                                                val rem = c != null && holidays.entriesFor(year, m, c.jalaliDay).any { it.emergency }
+                                                Box(Modifier.weight(1f).clip(RoundedCornerShape(3.dp))
+                                                    .background(if (isT) pal.pri else Color.Transparent)
+                                                    .padding(vertical = 1.5.dp), contentAlignment = Alignment.Center) {
+                                                    if (c != null) Text(locNum(st.lang, c.jalaliDay), fontSize = 11.5.sp,
+                                                        fontWeight = if (hol || rem || isT) FontWeight.Bold else FontWeight.Normal,
+                                                        color = when { isT -> pal.onPri; hol -> pal.hol; rem -> pal.rem; else -> pal.txt })
+                                                }
+                                            }
+                                            repeat(7 - wk.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -643,7 +888,7 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                     // .grid weekday letters ش ی د س چ پ ج
                     Row(Modifier.fillMaxWidth()) {
                         weekdayShort(st.lang).forEachIndexed { i, n ->
-                            Text(n, Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 12.sp,
+                            Text(n, Modifier.weight(1f).padding(bottom = 4.dp), textAlign = TextAlign.Center, fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold, color = if (i == 6) pal.hol else pal.sec)
                         }
                     }
@@ -660,35 +905,76 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                                         val entries = holidays.entriesFor(year, month, cell.jalaliDay)
                                         val isHol = entries.any { it.isHoliday } || cell.isFriday
                                         val isRem = entries.any { it.emergency }
-                                        val bg = when { isSel -> pal.pri; isHol && entries.any { it.isHoliday } -> pal.holBg; isRem -> pal.rem.copy(alpha = .16f); else -> Color.Transparent }
+                                        // .day states: hol holbg/hol, rem rembg/rem, tod border pri, sel pri/onpri
+                                        val bg = when { isSel -> pal.pri; isHol -> pal.holBg; isRem -> pal.remBg
+                                            isToday && pal.ui == "ios26" -> pal.priBg; else -> Color.Transparent }
                                         val fg = when { isSel -> pal.onPri; isHol -> pal.hol; isRem -> pal.rem; else -> pal.txt }
-                                        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(11.dp))
-                                            .background(bg)
-                                            .border(if (isToday && !isSel) 1.5.dp else 0.dp, if (isToday) pal.pri else Color.Transparent, RoundedCornerShape(11.dp))
-                                            .clickable { selected = cell.jalaliDay }.padding(vertical = 3.dp)
+                                        val dayRad = when {
+                                            isToday || isSel -> 14 // #days .day.tod/.sel !important
+                                            pal.ui == "minimal" -> 6; pal.ui == "bento" -> 99
+                                            pal.ui in listOf("ios26", "android17") -> 14; else -> 11 }
+                                        Box(Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                                            .clip(RoundedCornerShape(dayRad.dp)).background(bg)
+                                            .border(when { isToday -> 1.5.dp; pal.ui == "minimal" -> 1.dp; else -> 0.dp },
+                                                when { isToday -> pal.pri; pal.ui == "minimal" && isHol -> pal.hol
+                                                    pal.ui == "minimal" && isRem -> pal.rem; else -> pal.brd },
+                                                RoundedCornerShape(dayRad.dp))
+                                            .clickable { selected = cell.jalaliDay }
+                                            .padding(start = 1.dp, end = 1.dp, top = 3.dp, bottom = 6.dp)
                                             .semantics { contentDescription = "${cell.jalaliDay} ${jalaliMonth(st.lang, month)}" },
-                                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                            Text(locNum(st.lang, cell.jalaliDay), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = fg)
-                                            Text(locNum(st.lang, cell.gregorianDay), fontSize = 10.sp, color = fg.copy(alpha = .65f))
-                                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                if (entries.any { it.isHoliday }) Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) pal.onPri else pal.hol))
-                                                if (entries.any { !it.isHoliday }) Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) pal.onPri else pal.grn))
-                                                if ("$year-$month-${cell.jalaliDay}" in noteDays) Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) pal.onPri else pal.rem))
+                                            contentAlignment = Alignment.Center) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(locNum(st.lang, cell.jalaliDay), fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold, color = fg, lineHeight = 15.4.sp)
+                                                Text(locNum(st.lang, cell.gregorianDay), fontSize = 11.5.sp,
+                                                    color = fg.copy(alpha = .78f), lineHeight = 11.5.sp)
+                                            }
+                                            // .dots absolute bottom3 gap2.5, exact shapes/fixed colors
+                                            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 0.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                                                verticalAlignment = Alignment.CenterVertically) {
+                                                if (entries.any { !it.isHoliday && !it.emergency })
+                                                    Box(Modifier.size(5.dp).graphicsLayer { rotationZ = 45f }
+                                                        .clip(RoundedCornerShape(1.dp))
+                                                        .background(if (isSel) Color(0xFFDDD6FE) else Color(0xFF7C3AED)))
+                                                if (entries.any { it.isHoliday })
+                                                    Box(Modifier.size(6.dp).clip(CircleShape)
+                                                        .background(if (isSel) Color(0xFFFECACA) else Color(0xFFDC2626)))
+                                                if (isRem)
+                                                    Box(Modifier.width(7.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                                                        .background(if (isSel) Color(0xFFFDE68A) else Color(0xFFD97706)))
+                                                if ("$year-$month-${cell.jalaliDay}" in noteDays)
+                                                    Box(Modifier.size(5.dp).clip(CircleShape)
+                                                        .background(if (isSel) Color(0xFFA7F3D0) else Color(0xFF059669)))
                                             }
                                         }
-                                    } else Spacer(Modifier.height(48.dp))
+                                    } else Spacer(Modifier.height(42.dp))
                                 }
                             }
-                            repeat(7 - week.size) { Box(Modifier.weight(1f)) { Spacer(Modifier.height(48.dp)) } }
+                            repeat(7 - week.size) { Box(Modifier.weight(1f)) { Spacer(Modifier.height(42.dp)) } }
                         }
                     }
-                    // .cal-legend
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        listOf(pal.hol to tr(st.lang, "تعطیل", "پشوو", "Holiday"), pal.rem to tr(st.lang, "غیرحضوری", "ناچەستە", "Remote"),
-                            pal.rem to tr(st.lang, "یادداشت", "تێبینی", "Note"), pal.grn to tr(st.lang, "مناسبت", "بۆنە", "Occasion")).forEach { (c, t) ->
+                    // .cal-legend: margin-top8 pad-top7 dashed, 11.5/600 sec gap12
+                    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        HorizontalDivider(color = pal.brd)
+                        Row(Modifier.fillMaxWidth().padding(top = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(c))
-                                Text(t, fontSize = 11.sp, color = pal.sec)
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFDC2626)))
+                                Text(tr(st.lang, "تعطیل", "پشوو", "Holiday"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = pal.sec)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.width(12.dp).height(5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFD97706)))
+                                Text(tr(st.lang, "غیرحضوری", "ناچەستە", "Remote"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = pal.sec)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF059669)))
+                                Text(tr(st.lang, "یادداشت", "تێبینی", "Note"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = pal.sec)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(5.dp).graphicsLayer { rotationZ = 45f }.clip(RoundedCornerShape(1.dp)).background(Color(0xFF7C3AED)))
+                                Text(tr(st.lang, "مناسبت", "بۆنە", "Occasion"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = pal.sec)
                             }
                         }
                     }
@@ -706,11 +992,11 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("$wd ${locNum(st.lang, selected)} ${jalaliMonth(st.lang, month)} ${locNum(st.lang, year)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = pal.txt)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IBnt(pal, "📋 ${tr(st.lang, "شمسی", "هەتاوی", "Jalali")}") {
+                            IBnt(pal, tr(st.lang, "شمسی", "هەتاوی", "Jalali"), icon = WebIcon.COPY) {
                                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("date", "$selected ${jalaliMonth(st.lang, month)} $year"))
                             }
-                            IBnt(pal, "📤 ${tr(st.lang, "اشتراک", "هاوبەش", "Share")}") {
+                            IBnt(pal, tr(st.lang, "اشتراک", "هاوبەش", "Share"), icon = WebIcon.SHARE) {
                                 val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, "$wd ${locNum(st.lang, selected)} ${jalaliMonth(st.lang, month)} ${locNum(st.lang, year)}" + entries.joinToString("") { "\n" + it.title }) }
                                 ctx.startActivity(Intent.createChooser(send, tr(st.lang, "اشتراک‌گذاری", "هاوبەشکردن", "Share")))
@@ -760,8 +1046,8 @@ fun CalView(st: AppState, pal: WebPalette, goTodayTick: Int, openSheet: (String)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(tr(st.lang, "مناسبت‌ها و تعطیلات این ماه", "بۆنەکانی ئەم مانگە", "This month's occasions"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.sec)
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            IBnt(pal, "🌐 ${tr(st.lang, "تشخیص کشور", "وڵات", "Country")}") { refreshMsg = tr(st.lang, "کشور: ایران 🇮🇷", "ئێران", "Iran") }
-                            IBnt(pal, "🔄 ${tr(st.lang, "بروزرسانی مناسبت‌ها", "نوێکردنەوە", "Update")}") {
+                            IBnt(pal, tr(st.lang, "تشخیص کشور", "وڵات", "Country"), icon = WebIcon.GLOBE) { refreshMsg = tr(st.lang, "کشور: ایران 🇮🇷", "ئێران", "Iran") }
+                            IBnt(pal, tr(st.lang, "بروزرسانی مناسبت‌ها", "نوێکردنەوە", "Update"), icon = WebIcon.REFRESH) {
                                 scope.launch {
                                     val txt = withContext(Dispatchers.IO) { fetchHolidaysOnline() }
                                     if (txt != null) { st.np.edit().putString("holidays_json", txt).apply(); holidays = HolidayData.load(ctx); refreshMsg = tr(st.lang, "به‌روز شد ✅", "نوێ کرایەوە ✅", "Updated ✅") }
@@ -806,11 +1092,14 @@ fun WeatherCard(st: AppState, pal: WebPalette) {
     // .w-card gradient card -> sub
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(pal.rad.dp))
         .background(Brush.linearGradient(listOf(pal.card, pal.sub)))
-        .border(1.dp, pal.brd, RoundedCornerShape(pal.rad.dp)).padding(15.dp),
+        .border(if (pal.ui == "brutal") 2.dp else 1.dp, pal.brd, RoundedCornerShape(pal.rad.dp)).padding(start = 15.dp, end = 15.dp, top = 13.dp, bottom = 11.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(when { info == null -> "⛅"; info!!.code == 0 -> "☀️"; info!!.code in 1..3 -> "⛅"; info!!.code in 51..67 -> "🌧️"; info!!.code in 71..77 -> "❄️"; info!!.code >= 95 -> "⛈️"; else -> "🌤️" }, fontSize = 30.sp)
+                Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(pal.priBg),
+                    contentAlignment = Alignment.Center) {
+                    Text(when { info == null -> "⛅"; info!!.code == 0 -> "☀️"; info!!.code in 1..3 -> "⛅"; info!!.code in 51..67 -> "🌧️"; info!!.code in 71..77 -> "❄️"; info!!.code >= 95 -> "⛈️"; else -> "🌤️" }, fontSize = 26.sp)
+                }
                 Column {
                     Text(city, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.txt)
                     Text(info?.let { weatherLabel(it.code, st.lang) } ?: tr(st.lang, "در حال دریافت وضعیت هوا...", "چاوەڕوان بە...", "Loading weather..."),
@@ -818,9 +1107,9 @@ fun WeatherCard(st: AppState, pal: WebPalette) {
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(info?.let { "${locNum(st.lang, it.temp.roundToInt())}°" } ?: "--°", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = pal.txt)
+                Text(info?.let { "${locNum(st.lang, it.temp.roundToInt())}°" } ?: "--°", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = pal.pri, lineHeight = 25.sp)
                 Text(info?.daily?.firstOrNull()?.let { "${locNum(st.lang, it.min.roundToInt())}° / ${locNum(st.lang, it.max.roundToInt())}°" } ?: "--° / --°",
-                    fontSize = 12.sp, color = pal.sec)
+                    fontSize = 11.5.sp, color = pal.sec)
             }
         }
         // AQI bar
@@ -889,7 +1178,7 @@ fun MarketView(st: AppState, pal: WebPalette) {
                         Text(if (loading) tr(st.lang, "در حال اتصال به پایگاه داده نرخ لحظه‌ای...", "پەیوەندی...", "Connecting...")
                             else tr(st.lang, "نرخ‌ها به تومان", "نرخەکان بە تومان", "Prices in Toman") + if (mktSource.isNotEmpty()) " • $mktSource" else "", fontSize = 12.sp, color = pal.sec)
                     }
-                    IBnt(pal, "🔄 ${tr(st.lang, "بروزرسانی", "نوێکردنەوە", "Refresh")}") { load() }
+                    IBnt(pal, tr(st.lang, "بروزرسانی", "نوێکردنەوە", "Refresh"), icon = WebIcon.REFRESH) { load() }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(tr(st.lang, "همه", "هەموو", "All"), tr(st.lang, "طلا و فلزات", "زێڕ", "Metals"), tr(st.lang, "ارزها", "دراوەکان", "Currencies"))
@@ -924,12 +1213,12 @@ fun MarketView(st: AppState, pal: WebPalette) {
 
 @Composable
 fun MarketRow(st: AppState, pal: WebPalette, m: MarketItem) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(pal.sub).padding(horizontal = 12.dp, vertical = 10.dp),
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape((when (pal.ui) { "ios26" -> 18; "android17" -> 20; "minimal" -> 7; "bento" -> 18; else -> 14 }).dp)).background(pal.sub).padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(tr(st.lang, m.label, m.labelKu, m.labelEn), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
         Column(horizontalAlignment = Alignment.End) {
-            Text(locDigits(st.lang, if (st.lang == "en") m.value.replace("تومان", "Toman") else m.value), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
-            if (m.change.isNotBlank()) Text(locDigits(st.lang, m.change), fontSize = 11.5.sp,
+            Text(locDigits(st.lang, if (st.lang == "en") m.value.replace("تومان", "Toman") else m.value), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = pal.pri)
+            if (m.change.isNotBlank()) Text(locDigits(st.lang, m.change), fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 color = if (m.change.contains("-")) pal.hol else pal.grn)
         }
     }
@@ -988,8 +1277,8 @@ fun FalView(st: AppState, pal: WebPalette) {
                         WebField(pal, bYearTxt, { bYearTxt = it.filter { c -> c.isDigit() }.take(4) },
                             tr(st.lang, "سال", "ساڵ", "Year"), Modifier.weight(1f))
                     }
-                    IBnt(pal, "✨ ${tr(st.lang, "ثبت تاریخ تولد و مشاهده طالع روزانه", "تۆمار بکە و فال ببینە", "Save & view horoscope")}",
-                        Modifier.fillMaxWidth(), primary = true) {
+                    IBnt(pal, tr(st.lang, "ثبت تاریخ تولد و مشاهده طالع روزانه", "تۆمار بکە و فال ببینە", "Save & view horoscope"),
+                        Modifier.fillMaxWidth(), primary = true, icon = WebIcon.SPARKLE) {
                         st.np.edit().putInt("b_day", bDay).putInt("b_mon", bMon).putInt("b_year", bYear).apply(); saved = true
                     }
                 }
@@ -1011,7 +1300,7 @@ fun FalView(st: AppState, pal: WebPalette) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("🌟 ${tr(st.lang, "طالع روزانه شما", "طالع و بەختی ئەمڕۆت", "Your Daily Horoscope")}",
                         fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = pal.pri)
-                    IBnt(pal, "🔄 ${tr(st.lang, "فال جدید", "فالی نوێ", "New reading")}") { nonce++ }
+                    IBnt(pal, tr(st.lang, "فال جدید", "فالی نوێ", "New reading"), icon = WebIcon.REFRESH) { nonce++ }
                 }
                 if (fal == null) Text(tr(st.lang, "فالی پیدا نشد.", "نەدۆزرایەوە.", "No fal."), fontSize = 13.sp, color = pal.sec)
                 else {
@@ -1081,7 +1370,7 @@ fun NotesView(st: AppState, pal: WebPalette) {
                         Text(tr(st.lang, "مدیریت پیشرفته یادداشت‌ها، چک‌لیست‌ها و یادآورها", "بەڕێوەبردنی تێبینی و بیرخستنەوەکان", "Notes, checklists & reminders"),
                             fontSize = 12.sp, color = pal.sec)
                     }
-                    IBnt(pal, "➕ ${tr(st.lang, "یادداشت جدید", "تێبینی نوێ", "New Note")}", primary = true) {
+                    IBnt(pal, tr(st.lang, "یادداشت جدید", "تێبینی نوێ", "New Note"), primary = true, icon = WebIcon.PLUS) {
                         editingId = null; title = ""; body = ""; remindHours = ""; msg = ""
                         nDayTxt = today.day.toString(); nMonTxt = today.month.toString(); nYearTxt = today.year.toString()
                     }
@@ -1090,7 +1379,7 @@ fun NotesView(st: AppState, pal: WebPalette) {
                 Text("🗂️ ${tr(st.lang, "لیست یادداشت‌ها و چک‌لیست‌ها", "لیستی تێبینییەکان و چێکلیست", "Notes & Checklists")} (${locNum(st.lang, notes.size)})",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
                 notes.reversed().filter { search.isBlank() || it.title.contains(search) || it.body.contains(search) }.forEach { n ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.sub).padding(horizontal = 10.dp, vertical = 8.dp),
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(pal.sub).border(1.dp, pal.brd, RoundedCornerShape(15.dp)).padding(horizontal = 12.dp, vertical = 11.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = n.done, onCheckedChange = { v ->
                             notes = notes.map { if (it.id == n.id) it.copy(done = v) else it }; persist()
@@ -1101,13 +1390,13 @@ fun NotesView(st: AppState, pal: WebPalette) {
                             if (n.body.isNotBlank()) Text(n.body, fontSize = 12.sp, color = pal.sec)
                             Text(locDigits(st.lang, n.dateKey) + if (n.reminderAt > 0) " ⏰" else "", fontSize = 11.sp, color = pal.sec)
                         }
-                        IBnt(pal, "✏️") {
+                        IBnt(pal, "", icon = WebIcon.EDIT) {
                             editingId = n.id; title = n.title; body = n.body
                             val parts = n.dateKey.split("-")
                             if (parts.size == 3) { nYearTxt = parts[0]; nMonTxt = parts[1]; nDayTxt = parts[2] }
                             msg = tr(st.lang, "در حال ویرایش…", "دەستکاری دەکەیت…", "Editing…")
                         }
-                        IBnt(pal, "🗑") { notes = notes - n; persist(); cancelReminder(ctx, n.id)
+                        IBnt(pal, "", icon = WebIcon.TRASH) { notes = notes - n; persist(); cancelReminder(ctx, n.id)
                             if (editingId == n.id) editingId = null }
                     }
                 }
