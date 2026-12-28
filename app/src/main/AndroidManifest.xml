@@ -25,17 +25,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.SmartCal"
         android:usesCleartextTraffic="false">
-        <!-- Native Compose app: single launcher entry. -->
+        <!-- Single launcher icon: ONLY the enabled day alias (.D1 initially) has LAUNCHER; activity itself has none. IconUpdater swaps aliases, always exactly one enabled. -->
         <activity
             android:name=".NativeMainActivity"
             android:exported="true"
-            android:label="SmartCal Native"
-            android:theme="@android:style/Theme.Material.NoActionBar">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:label="@string/app_name"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity-alias
             android:name=".D1"
             android:enabled="true"

@@ -1,8 +1,8 @@
 <div align="center">
 
-# 📅 SmartCal Native (`v1.0.0`)
+# 📅 SmartCal Native (`v1.1.0`)
 
-**نسخه کاملاً نیتیو اندروید تقویم هوشمند — Kotlin + Jetpack Compose، بدون WebView**
+**نسخه کاملاً نیتیو اندروید تقویم هوشمند — Kotlin + Jetpack Compose، بدون WebView — با همان طراحی و چیدمان نسخه وب**
 
 [![Release](https://img.shields.io/github/v/release/Siavicii/SmartCalender-Native?style=for-the-badge&color=0EA5E9&label=Release)](https://github.com/Siavicii/SmartCalender-Native/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Siavicii/SmartCalender-Native/releases/latest)
