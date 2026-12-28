@@ -236,3 +236,27 @@ def bundle_local_web_fonts():
     print(f"Local offline WOFF2 web fonts bundled: {ok_count}/{len(font_specs)}")
 
 bundle_local_web_fonts()
+
+
+# --- Native fonts: decode fonts.b64 (Vazirmatn/Shabnam TTF, same as web) into res/font ---
+def _install_native_fonts():
+    import base64 as _b64
+    here = os.path.dirname(os.path.abspath(__file__))
+    src = os.path.join(here, "fonts.b64")
+    dst = os.path.join(here, "app/src/main/res/font")
+    os.makedirs(dst, exist_ok=True)
+    if not os.path.exists(src):
+        print("fonts.b64 missing"); return
+    name, buf = None, []
+    def flush():
+        if name and buf:
+            open(os.path.join(dst, name), "wb").write(_b64.b64decode("".join(buf)))
+            print("font installed", name)
+    for line in open(src):
+        line = line.strip()
+        if line.startswith("=== "):
+            flush(); name, buf = line[4:], []
+        elif line:
+            buf.append(line)
+    flush()
+_install_native_fonts()
