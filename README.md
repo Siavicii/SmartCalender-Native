@@ -1,8 +1,8 @@
 <div align="center">
 
-# 📅 SmartCal Native (`v1.3.0`)
+# 📅 SmartCal Native (`v2.0.0`)
 
-**نسخه کاملاً نیتیو اندروید تقویم هوشمند — Kotlin + Jetpack Compose، بدون WebView — با همان طراحی و چیدمان نسخه وب**
+**نسخه کاملاً نیتیو اندروید تقویم هوشمند — Kotlin + Jetpack Compose، بدون WebView — با برابری ۱۰۰٪ امکانات نسخه وب و موتور انیمیشن فنری ZedSecure**
 
 [![Release](https://img.shields.io/github/v/release/Siavicii/SmartCalender-Native?style=for-the-badge&color=0EA5E9&label=Release)](https://github.com/Siavicii/SmartCalender-Native/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Siavicii/SmartCalender-Native/releases/latest)
@@ -14,33 +14,34 @@
 
 ---
 
-## ✨ امکانات
+## ✨ امکانات کلیدی نسخه `v2.0.0`
 
 ![Features](docs/images/features.svg)
 
-- تقویم فارسی / کردی / میلادی با تبدیل تاریخ، تعطیلات رسمی و اضطراری (مثل زوج‌وفرد) + به‌روزرسانی آنلاین
-- سه‌زبانه فارسی / کردی / انگلیسی، ۲۰ تم، اندازه فونت ۹۰–۱۱۸٪ با ذخیره‌سازی نیتیو
-- آب‌وهوا و کیفیت هوا (AQI) با جستجوی شهر
-- بازار: تتر، بیت‌کوین، اتریوم، طلا، نقره و نرخ ارز با تبدیل به تومان
-- یادداشت، یادآور و مناسبت با نوتیفیکیشن؛ فال روزانه
-- ابزار: شمارش معکوس نوروز، پومودورو، عادت، ساعت جهانی، اشتراک‌گذاری
-- ویجت‌های تقویم / ماه / بازار و آیکن پویای عدد روز
+- **تقویم سه‌گانه واقعی (شمسی، کوردی ۲۷۲۶ و میلادی):** نمای ماهانه و سالانه، سوایپ افقی، تنظیم روز اول هفته و روزهای تعطیل آخر هفته، تمام ۱۳۳ مناسبت ملی/شمسی، مناسبت‌های کوردی، روزهای جهانی و آرشیو دائمی تعطیلات و غیرحضوری‌های اضطراری با ذکر علت و منبع خبری
+- **موتور انیمیشن ۶۰/۱۲۰ هرتز سبک ZedSecure:** داک شناور شیشه‌ای با کپسول مایع کشسان (`Stretching Liquid Capsule`) و قابلیت لغزش افقی (`Hold & Scrub`)، گذار فضایی بین تب‌ها، آبشار فنری ورود کارت‌ها، هاله راداری و اتمسفر زنده آب‌وهوا/فصل در تمام تب‌ها بدون افت فریم
+- **سه‌زبانه کامل (`فارسی / کوردی / English`):** ۲۱ پوسته طراحی + هماهنگی با رنگ گوشی (**Material You** در اندروید ۱۲ به بالا)، ۷ خانواده فونت اصیل و مقیاس فونت نیتیو ۹۰ تا ۱۱۸٪
+- **هواشناسی، میکروکلایمت و اوقات شرعی دقیق:** تشخیص مکان بدون نیاز به مجوز GPS، شاخص‌های دمای حسی، رطوبت، احتمال بارش، اشعه UV، نوار رنگی کیفیت هوا (AQI + توکن اختیاری WAQI) و اوقات شرعی نجومی دقیق بر اساس مختصات شهر
+- **استودیو حرفه‌ای دارایی‌ها:** نرخ زنده طلا، سکه، نقره و ارز، لیست اولویت (`★`)، **سبد دارایی با نمودار دونات**، **هشدار قیمت با تبدیل عدد به حروف** و **مبدل چنددارایی**
+- **استودیو هوشمند یادداشت، تمرکز و عادت:** چک‌لیست تعاملی، دسته‌بندی و اولویت رنگی، خروجی `.ics` و تقویم گوگل، تایمر پومودورو با **صدای محیطی ۱۰۰٪ آفلاین (`باران، موج دریا، نویز عمیق`)**، ردیاب چندعادت ۷ روزه و یادآورهای تکرارشونده اقساط
+- **ابزارها، حریم خصوصی و ویجت‌ها:** مبدل دوطرفه تاریخ، فاصله دو تاریخ، محاسبه سن دقیق و آمار عمر، ساعت جهانی، روزشمارهای شخصی، قفل ۴ رقمی، پشتیبان کامل JSON، ۳ ویجت صفحه اصلی و آیکن پویای عدد روز
 
 ![Native](docs/images/native.svg)
 
 ## 📥 دانلود
 
-آخرین APK را از [GitHub Releases](https://github.com/Siavicii/SmartCalender-Native/releases/latest) دانلود و نصب کنید (اندروید ۷ به بالا). کنار نسخه وب نصب می‌شود و چیزی را خراب نمی‌کند.
+آخرین فایل نصبی `SmartCal-Native-v2.0.0.apk` را از [GitHub Releases](https://github.com/Siavicii/SmartCalender-Native/releases/latest) دانلود و نصب کنید (اندروید ۷.۰ به بالا). این نسخه در کنار نسخه وب نصب می‌شود و تداخلی ایجاد نمی‌کند.
 
 ## 🔗 نسخه‌های دیگر
 
-- نسخه وب (WebView): [SmartCalender-Android](https://github.com/Siavicii/SmartCalender-Android)
-- وب‌اپ: [SmartCalender-PWA](https://github.com/Siavicii/SmartCalender-PWA)
+- نسخه اندروید (WebView): [SmartCalender-Android](https://github.com/Siavicii/SmartCalender-Android)
+- وب‌اپلیکیشن پیش‌رونده (PWA): [SmartCalender-PWA](https://github.com/Siavicii/SmartCalender-PWA)
 
-## 🛠️ ساخت
+## 🛠️ ساخت از سورس
 
 ```bash
-./gradlew assembleRelease
+python3 generate_icons.py
+./gradlew testReleaseUnitTest lintRelease assembleRelease
 ```
 
 ## 📄 مجوز

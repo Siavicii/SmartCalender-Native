@@ -8,3 +8,4 @@ local.properties
 IRANSans-Regular-Icon.ttf
 app/src/main/res/mipmap-xxhdpi/*.webp
 app/src/main/res/mipmap-night-xxhdpi/*.webp
+app/src/main/res/font/*.ttf

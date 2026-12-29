@@ -46,6 +46,14 @@ class AlarmReceiver : BroadcastReceiver() {
             .setContentIntent(pi)
             .build()
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         nm.notify(reqCode, notif)
     }
 

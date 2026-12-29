@@ -3,11 +3,10 @@ package com.smartcal.app
 import java.util.Calendar
 
 /**
- * Pure calendar logic for the native (Compose) prototype.
+ * Pure calendar logic for SmartCal Native (Jalali, Kurdish, and Gregorian grids).
  *
  * Kept free of Android/Compose types so it can be unit-tested on the JVM
- * (see NativeCalendarLogicTest). Date conversion itself is delegated to the
- * existing [JalaliHelper], which the WebView shell and widgets already use.
+ * (see NativeCalendarLogicTest). Date conversion itself is delegated to [JalaliHelper].
  */
 object NativeCalendarLogic {
 
@@ -26,6 +25,20 @@ object NativeCalendarLogic {
         /** 0 = Saturday … 6 = Friday. */
         val weekdayIndex: Int,
         val isFriday: Boolean
+    )
+
+    /** Unified cell supporting Jalali, Kurdish, and Gregorian primary views. */
+    data class GridCell(
+        val primaryDay: Int,
+        val secondaryDay: Int,
+        val jy: Int,
+        val jm: Int,
+        val jd: Int,
+        val gy: Int,
+        val gm: Int,
+        val gd: Int,
+        /** 0 = Saturday … 6 = Friday. */
+        val weekdaySatIndex: Int
     )
 
     /** Converts Latin digits in [value] to Persian digits; other chars pass through. */
@@ -48,6 +61,15 @@ object NativeCalendarLogic {
         return cal.get(Calendar.DAY_OF_WEEK) % 7
     }
 
+    /** Saturday-based weekday index (0 = Saturday … 6 = Friday) for a Gregorian date. */
+    fun gregorianWeekdaySatIndex(gy: Int, gm: Int, gd: Int): Int {
+        val cal = Calendar.getInstance().apply {
+            clear()
+            set(gy, gm - 1, gd, 12, 0, 0)
+        }
+        return cal.get(Calendar.DAY_OF_WEEK) % 7
+    }
+
     /** All day cells of a Jalali month, in order. */
     fun monthCells(jalaliYear: Int, jalaliMonth: Int): List<DayCell> {
         val length = JalaliHelper.jalaliMonthLength(jalaliYear, jalaliMonth)
@@ -65,10 +87,74 @@ object NativeCalendarLogic {
         }
     }
 
+    /**
+     * Builds a month grid for any [calType] ("jalali", "kurdish", "gregorian") and
+     * configurable [firstDay] (0=Sat, 1=Sun, 2=Mon).
+     * When [calType] == "gregorian", [viewYear] and [viewMonth] are Gregorian (gy, gm);
+     * otherwise they are Jalali (jy, jm).
+     */
+    fun buildMonthGrid(
+        calType: String,
+        viewYear: Int,
+        viewMonth: Int,
+        firstDay: Int = 0
+    ): Pair<Int, List<GridCell>> {
+        val safeFirst = ((firstDay % 7) + 7) % 7
+        return if (calType == "gregorian") {
+            val len = JalaliHelper.gregorianMonthLength(viewYear, viewMonth)
+            val firstSatIdx = gregorianWeekdaySatIndex(viewYear, viewMonth, 1)
+            val lead = ((firstSatIdx - safeFirst) % 7 + 7) % 7
+            val list = ArrayList<GridCell>(len)
+            for (gd in 1..len) {
+                val j = JalaliHelper.gregorianToJalali(viewYear, viewMonth, gd)
+                val satIdx = (firstSatIdx + gd - 1) % 7
+                list.add(
+                    GridCell(
+                        primaryDay = gd,
+                        secondaryDay = j.day,
+                        jy = j.year,
+                        jm = j.month,
+                        jd = j.day,
+                        gy = viewYear,
+                        gm = viewMonth,
+                        gd = gd,
+                        weekdaySatIndex = satIdx
+                    )
+                )
+            }
+            lead to list
+        } else {
+            val len = JalaliHelper.jalaliMonthLength(viewYear, viewMonth)
+            val firstSatIdx = firstDayOffset(viewYear, viewMonth)
+            val lead = ((firstSatIdx - safeFirst) % 7 + 7) % 7
+            val list = ArrayList<GridCell>(len)
+            for (jd in 1..len) {
+                val g = JalaliHelper.jalaliToGregorian(viewYear, viewMonth, jd)
+                val satIdx = (firstSatIdx + jd - 1) % 7
+                list.add(
+                    GridCell(
+                        primaryDay = jd,
+                        secondaryDay = g.day,
+                        jy = viewYear,
+                        jm = viewMonth,
+                        jd = jd,
+                        gy = g.year,
+                        gm = g.month,
+                        gd = g.day,
+                        weekdaySatIndex = satIdx
+                    )
+                )
+            }
+            lead to list
+        }
+    }
+
     /** Previous/next month as (year, month), rolling the year at the edges. */
-    fun shiftMonth(jalaliYear: Int, jalaliMonth: Int, delta: Int): Pair<Int, Int> {
-        val total = (jalaliYear * 12 + (jalaliMonth - 1)) + delta
-        return Pair(total / 12, total % 12 + 1)
+    fun shiftMonth(year: Int, month: Int, delta: Int): Pair<Int, Int> {
+        val total = (year * 12 + (month - 1)) + delta
+        val y = Math.floorDiv(total, 12)
+        val m = Math.floorMod(total, 12) + 1
+        return Pair(y, m)
     }
 
     /** Font scale is stored as a percent in the same range the WebView UI uses. */

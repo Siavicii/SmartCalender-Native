@@ -1,0 +1,1405 @@
+package com.smartcal.app
+
+import android.Manifest
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
+import java.util.Locale
+
+data class CustomCountdown(
+    val id: Long,
+    val title: String,
+    val emoji: String,
+    val jy: Int,
+    val jm: Int,
+    val jd: Int,
+    val createdEpochDay: Long
+)
+
+data class PortfolioHolding(
+    val ico: String,
+    val qty: Double
+)
+
+data class PriceAlertItem(
+    val id: Long,
+    val ico: String,
+    val targetPrice: Double,
+    val above: Boolean
+)
+
+data class RecurringReminderItem(
+    val id: Long,
+    val title: String,
+    val amountToman: Long,
+    val freq: String, // "monthly" | "weekly" | "yearly"
+    val day: Int,
+    val month: Int = 1
+)
+
+data class HabitItem(
+    val id: Long,
+    val emoji: String,
+    val titleFa: String,
+    val titleKu: String = titleFa,
+    val titleEn: String = titleFa,
+    val completedDays: Set<String> = emptySet()
+) {
+    fun title(lang: String): String = when (lang) {
+        "ku" -> titleKu
+        "en" -> titleEn
+        else -> titleFa
+    }
+}
+
+class SmartCalViewModel(application: Application) : AndroidViewModel(application) {
+    private val appCtx: Context = application.applicationContext
+    private val prefs = appCtx.getSharedPreferences("smartcal_prefs", Context.MODE_PRIVATE)
+    private val np = appCtx.getSharedPreferences("smartcal_native", Context.MODE_PRIVATE)
+    private val soundEngine = OfflineSoundEngine()
+
+    // --- Core Appearance & Localization ---
+    var lang by mutableStateOf(np.getString("lang", "fa") ?: "fa")
+        private set
+    var themeMode by mutableStateOf(np.getString("theme_mode", "auto") ?: "auto")
+        private set
+    var uiStyle by mutableStateOf(np.getString("ui_style", "android17") ?: "android17")
+        private set
+    var fontName by mutableStateOf(np.getString("font", "vazirmatn") ?: "vazirmatn")
+        private set
+    var accent by mutableIntStateOf(np.getInt("accent", 0).coerceIn(0, 5))
+        private set
+    var fontPct by mutableIntStateOf(
+        NativeCalendarLogic.clampFontScalePct(prefs.getInt("font_scale", 0).let { if (it == 0) 100 else it })
+    )
+        private set
+
+    // --- Calendar & Atmosphere Settings ---
+    var calType by mutableStateOf(np.getString("cal_type", "jalali") ?: "jalali") // jalali, kurdish, gregorian
+        private set
+    var firstDay by mutableIntStateOf(np.getInt("first_day", 0).coerceIn(0, 6)) // 0=Sat, 1=Sun, 2=Mon
+        private set
+    var weekends by mutableStateOf(loadWeekendSet())
+        private set
+    var showG by mutableStateOf(np.getBoolean("show_g", true))
+        private set
+    var showW by mutableStateOf(np.getBoolean("show_w", true))
+        private set
+    var showPrayer by mutableStateOf(np.getBoolean("show_prayer", true))
+        private set
+    var autoAtm by mutableStateOf(np.getBoolean("auto_atm", true))
+        private set
+    var autoFestive by mutableStateOf(np.getBoolean("auto_festive", true))
+        private set
+    var systemSync by mutableStateOf(np.getBoolean("system_sync", false))
+        private set
+    var hapticEnabled by mutableStateOf(np.getBoolean("haptic", true))
+        private set
+    var showWorldDays by mutableStateOf(np.getBoolean("show_world_days", true))
+        private set
+    var showOccasions by mutableStateOf(np.getBoolean("show_occasions", true))
+        private set
+    var countryCode by mutableStateOf(np.getString("country_code", "IR") ?: "IR")
+        private set
+    var waqiToken by mutableStateOf(np.getString("waqi_token", "") ?: "")
+        private set
+
+    // --- Privacy PIN Lock ---
+    var privacyPin by mutableStateOf(np.getString("privacy_pin", "") ?: "")
+        private set
+    var isPinUnlocked by mutableStateOf(privacyPin.isEmpty())
+        private set
+
+    // --- Calendar Navigation State ---
+    val todayJalali: JalaliHelper.JalaliDate = JalaliHelper.todayJalali()
+    val todayGregorian: JalaliHelper.GregorianDate =
+        JalaliHelper.jalaliToGregorian(todayJalali.year, todayJalali.month, todayJalali.day)
+
+    var selJy by mutableIntStateOf(todayJalali.year)
+        private set
+    var selJm by mutableIntStateOf(todayJalali.month)
+        private set
+    var selJd by mutableIntStateOf(todayJalali.day)
+        private set
+    var viewYear by mutableIntStateOf(if (calType == "gregorian") todayGregorian.year else todayJalali.year)
+        private set
+    var viewMonth by mutableIntStateOf(if (calType == "gregorian") todayGregorian.month else todayJalali.month)
+        private set
+    var calModeYear by mutableStateOf(false)
+        private set
+    var fullscreenCal by mutableStateOf(false)
+        private set
+    var monthAnimDir by mutableIntStateOf(1)
+        private set
+
+    // --- Data Stores (loaded off main thread) ---
+    var holidayData by mutableStateOf(HolidayData(emptyMap(), emptyMap()))
+        private set
+    var holidaysReady by mutableStateOf(false)
+        private set
+    var notes by mutableStateOf<List<NoteItem>>(emptyList())
+        private set
+    var customCountdowns by mutableStateOf<List<CustomCountdown>>(emptyList())
+        private set
+    var recurringItems by mutableStateOf<List<RecurringReminderItem>>(emptyList())
+        private set
+    var habits by mutableStateOf<List<HabitItem>>(emptyList())
+        private set
+
+    // --- Weather & City State ---
+    var city by mutableStateOf(np.getString("city", "تهران") ?: "تهران")
+        private set
+    var lat by mutableDoubleStateOf(np.getFloat("lat", 35.6892f).toDouble())
+        private set
+    var lon by mutableDoubleStateOf(np.getFloat("lon", 51.3890f).toDouble())
+        private set
+    var savedCities by mutableStateOf<List<PresetCity>>(emptyList())
+        private set
+    var weatherInfo by mutableStateOf<WeatherInfo?>(null)
+        private set
+    var weatherLoading by mutableStateOf(false)
+        private set
+
+    // --- Market & Pro Suite State ---
+    var marketItems by mutableStateOf<List<MarketItem>>(emptyList())
+        private set
+    var marketSourceFa by mutableStateOf("")
+        private set
+    var marketSourceKu by mutableStateOf("")
+        private set
+    var marketSourceEn by mutableStateOf("")
+        private set
+    var marketLive by mutableStateOf(false)
+        private set
+    var marketLoading by mutableStateOf(false)
+        private set
+    var watchlistIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var portfolio by mutableStateOf<List<PortfolioHolding>>(emptyList())
+        private set
+    var priceAlerts by mutableStateOf<List<PriceAlertItem>>(emptyList())
+        private set
+
+    // --- Horoscope & Birthdate State ---
+    var birthDay by mutableIntStateOf(np.getInt("b_day", todayJalali.day).coerceIn(1, 31))
+        private set
+    var birthMonth by mutableIntStateOf(np.getInt("b_mon", todayJalali.month).coerceIn(1, 12))
+        private set
+    var birthYear by mutableIntStateOf(np.getInt("b_year", 1375).coerceIn(1300, todayJalali.year))
+        private set
+    var hasSavedBirth by mutableStateOf(np.contains("b_year"))
+        private set
+    var dailyFalText by mutableStateOf<String?>(null)
+        private set
+    var falNonce by mutableIntStateOf(0)
+        private set
+
+    // --- Pomodoro Timer & Ambient Sound State (Survives tab switch & rotation!) ---
+    var pomoPresetMin by mutableIntStateOf(25)
+        private set
+    var pomoRemainingSec by mutableIntStateOf(25 * 60)
+        private set
+    var pomoRunning by mutableStateOf(false)
+        private set
+    var pomoCompletedToday by mutableIntStateOf(loadPomoCompletedToday())
+        private set
+    var ambientSound by mutableStateOf("off") // "off", "rain", "waves", "brown"
+        private set
+    private var pomoEndTimestampMs: Long = 0L
+    private var pomoTickerJob: Job? = null
+
+    // --- Toast & Haptics ---
+    var toastMessage by mutableStateOf<String?>(null)
+        private set
+    private var toastJob: Job? = null
+    private var lastHapticMs by mutableLongStateOf(0L)
+
+    init {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val loadedHol = HolidayData.load(appCtx)
+                val loadedNotes = NotesStore.load(appCtx)
+                val loadedFal = np.getString("daily_fal_json", null) ?: try {
+                    appCtx.assets.open("www/daily_fal.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } catch (_: Exception) { null }
+                val loadedCountdowns = loadCountdownsFromPrefs()
+                val loadedPortfolio = loadPortfolioFromPrefs()
+                val loadedAlerts = loadPriceAlertsFromPrefs()
+                val loadedWatchlist = (np.getStringSet("watchlist_icos", null) ?: setOf("usd", "g18", "emami")).toSet()
+                val loadedRecurring = loadRecurringFromPrefs()
+                val loadedHabits = loadHabitsFromPrefs()
+                val loadedCustomCities = loadCustomCitiesFromPrefs()
+
+                withContext(Dispatchers.Main) {
+                    holidayData = loadedHol
+                    holidaysReady = true
+                    notes = loadedNotes
+                    dailyFalText = loadedFal
+                    customCountdowns = loadedCountdowns
+                    portfolio = loadedPortfolio
+                    priceAlerts = loadedAlerts
+                    watchlistIds = loadedWatchlist
+                    recurringItems = loadedRecurring
+                    habits = loadedHabits
+                    savedCities = loadedCustomCities
+                }
+            }
+            syncWidgetsAndIcon(deferIcon = true)
+            launch { refreshWeather() }
+            launch { refreshMarket() }
+            launch { refreshDailyFalSilently() }
+            launch { refreshHolidaysSilently() }
+        }
+    }
+
+    override fun onCleared() {
+        soundEngine.stop()
+        super.onCleared()
+    }
+
+    // --- Toast & Haptic Helpers ---
+    fun showToast(msg: String) {
+        if (msg.isBlank()) return
+        toastJob?.cancel()
+        toastMessage = msg
+        toastJob = viewModelScope.launch {
+            delay(2800L)
+            toastMessage = null
+        }
+    }
+
+    fun dismissToast() {
+        toastJob?.cancel()
+        toastMessage = null
+    }
+
+    fun haptic(view: View?, heavy: Boolean = false) {
+        if (!hapticEnabled || view == null) return
+        val now = System.currentTimeMillis()
+        if (now - lastHapticMs < 32L) return
+        lastHapticMs = now
+        try {
+            val code = if (heavy) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.CLOCK_TICK
+            view.performHapticFeedback(code)
+        } catch (_: Exception) {}
+    }
+
+    // --- Privacy PIN ---
+    fun unlockWithPin(candidate: String): Boolean {
+        if (privacyPin.isEmpty() || candidate == privacyPin) {
+            isPinUnlocked = true
+            return true
+        }
+        return false
+    }
+
+    fun updatePrivacyPin(newPin: String) {
+        val clean = newPin.filter { it.isDigit() }.take(4)
+        privacyPin = clean
+        isPinUnlocked = true
+        np.edit().putString("privacy_pin", clean).apply()
+    }
+
+    // --- Style & Preferences Mutations ---
+    fun updateLang(newLang: String) {
+        if (newLang !in listOf("fa", "ku", "en")) return
+        lang = newLang
+        // Auto-sync primary calendar when user switches language (matching web autoSyncCalLang)
+        val syncedCal = when (newLang) {
+            "ku" -> "kurdish"
+            "en" -> "gregorian"
+            else -> "jalali"
+        }
+        setCalTypeInternal(syncedCal)
+        persistCorePrefs(deferIcon = false)
+    }
+
+    fun updateThemeMode(mode: String) {
+        themeMode = mode
+        persistCorePrefs(deferIcon = true)
+    }
+
+    fun updateUiStyle(style: String) {
+        uiStyle = style
+        persistCorePrefs(deferIcon = true)
+    }
+
+    fun updateFontName(name: String) {
+        fontName = name
+        persistCorePrefs(deferIcon = true)
+    }
+
+    fun updateAccent(idx: Int) {
+        accent = idx.coerceIn(0, 5)
+        persistCorePrefs(deferIcon = true)
+    }
+
+    fun updateFontPct(pct: Int) {
+        fontPct = NativeCalendarLogic.clampFontScalePct(pct)
+        prefs.edit().putInt("font_scale", fontPct).apply()
+    }
+
+    fun updateCalType(newType: String) {
+        setCalTypeInternal(newType)
+        persistCorePrefs(deferIcon = false)
+    }
+
+    fun cycleCalType() {
+        val order = listOf("jalali", "kurdish", "gregorian")
+        val next = order[(order.indexOf(calType).coerceAtLeast(0) + 1) % order.size]
+        updateCalType(next)
+        val toastLabel = when (next) {
+            "kurdish" -> tr(lang, "تقویم کوردی فعال شد", "ڕۆژژمێری کوردی چالاک کرا", "Kurdish calendar active")
+            "gregorian" -> tr(lang, "تقویم میلادی فعال شد", "ڕۆژژمێری زایینی چالاک کرا", "Gregorian calendar active")
+            else -> tr(lang, "تقویم شمسی فعال شد", "ڕۆژژمێری هەتاوی چالاک کرا", "Jalali calendar active")
+        }
+        showToast(toastLabel)
+    }
+
+    private fun setCalTypeInternal(newType: String) {
+        if (newType !in listOf("jalali", "kurdish", "gregorian")) return
+        calType = newType
+        if (newType == "gregorian") {
+            val g = JalaliHelper.jalaliToGregorian(selJy, selJm, selJd)
+            viewYear = g.year
+            viewMonth = g.month
+        } else {
+            viewYear = selJy
+            viewMonth = selJm
+        }
+    }
+
+    fun updateFirstDay(dayIdx: Int) {
+        firstDay = dayIdx.coerceIn(0, 6)
+        np.edit().putInt("first_day", firstDay).apply()
+        syncWidgetsAndIcon(deferIcon = true)
+    }
+
+    fun toggleWeekendDay(dayIdx: Int) {
+        val next = if (dayIdx in weekends) {
+            if (weekends.size > 1) weekends - dayIdx else weekends
+        } else {
+            weekends + dayIdx
+        }
+        weekends = next
+        np.edit().putString("weekends_csv", next.sorted().joinToString(",")).apply()
+        syncWidgetsAndIcon(deferIcon = true)
+    }
+
+    fun updateToggles(
+        newShowG: Boolean = showG,
+        newShowW: Boolean = showW,
+        newShowPrayer: Boolean = showPrayer,
+        newAutoAtm: Boolean = autoAtm,
+        newAutoFestive: Boolean = autoFestive,
+        newSystemSync: Boolean = systemSync,
+        newHaptic: Boolean = hapticEnabled,
+        newShowWorldDays: Boolean = showWorldDays,
+        newShowOccasions: Boolean = showOccasions
+    ) {
+        showG = newShowG
+        showW = newShowW
+        showPrayer = newShowPrayer
+        autoAtm = newAutoAtm
+        autoFestive = newAutoFestive
+        systemSync = newSystemSync
+        hapticEnabled = newHaptic
+        showWorldDays = newShowWorldDays
+        showOccasions = newShowOccasions
+        np.edit()
+            .putBoolean("show_g", showG)
+            .putBoolean("show_w", showW)
+            .putBoolean("show_prayer", showPrayer)
+            .putBoolean("auto_atm", autoAtm)
+            .putBoolean("auto_festive", autoFestive)
+            .putBoolean("system_sync", systemSync)
+            .putBoolean("haptic", hapticEnabled)
+            .putBoolean("show_world_days", showWorldDays)
+            .putBoolean("show_occasions", showOccasions)
+            .apply()
+        syncWidgetsAndIcon(deferIcon = true)
+    }
+
+    fun updateCountryCode(code: String) {
+        countryCode = code
+        np.edit().putString("country_code", code).apply()
+        syncWidgetsAndIcon(deferIcon = true)
+    }
+
+    fun updateWaqiToken(token: String) {
+        waqiToken = token.trim()
+        np.edit().putString("waqi_token", waqiToken).apply()
+        refreshWeather()
+    }
+
+    private fun persistCorePrefs(deferIcon: Boolean) {
+        np.edit()
+            .putString("lang", lang)
+            .putString("theme_mode", themeMode)
+            .putString("ui_style", uiStyle)
+            .putString("font", fontName)
+            .putInt("accent", accent)
+            .putString("cal_type", calType)
+            .apply()
+        prefs.edit().putInt("font_scale", fontPct).apply()
+        syncWidgetsAndIcon(deferIcon = deferIcon)
+    }
+
+    // --- Effective Festive Style Helper ---
+    fun effectiveUiStyle(): String {
+        if (!autoFestive) return uiStyle
+        if (hasSavedBirth && todayJalali.month == birthMonth && todayJalali.day == birthDay) return "birthday"
+        if (todayJalali.month == 1 && todayJalali.day in 1..13) return "nowruz"
+        if ((todayJalali.month == 9 && todayJalali.day == 30) || (todayJalali.month == 10 && todayJalali.day == 1)) return "yalda"
+        if (todayGregorian.month == 12 && todayGregorian.day in 24..31) return "christmas"
+        if (todayGregorian.month == 1 && todayGregorian.day == 1) return "christmas"
+        return uiStyle
+    }
+
+    // --- Calendar Navigation ---
+    fun isViewingToday(): Boolean {
+        val sameSel = selJy == todayJalali.year && selJm == todayJalali.month && selJd == todayJalali.day
+        val sameMonth = if (calType == "gregorian") {
+            viewYear == todayGregorian.year && viewMonth == todayGregorian.month
+        } else {
+            viewYear == todayJalali.year && viewMonth == todayJalali.month
+        }
+        return sameSel && sameMonth && !calModeYear
+    }
+
+    fun goToday() {
+        monthAnimDir = -1
+        selJy = todayJalali.year
+        selJm = todayJalali.month
+        selJd = todayJalali.day
+        calModeYear = false
+        if (calType == "gregorian") {
+            viewYear = todayGregorian.year
+            viewMonth = todayGregorian.month
+        } else {
+            viewYear = todayJalali.year
+            viewMonth = todayJalali.month
+        }
+    }
+
+    fun selectGridCell(cell: NativeCalendarLogic.GridCell) {
+        selJy = cell.jy
+        selJm = cell.jm
+        selJd = cell.jd
+    }
+
+    fun jumpToJalali(jy: Int, jm: Int, jd: Int) {
+        val safeM = jm.coerceIn(1, 12)
+        val safeD = jd.coerceIn(1, JalaliHelper.jalaliMonthLength(jy, safeM))
+        selJy = jy
+        selJm = safeM
+        selJd = safeD
+        calModeYear = false
+        if (calType == "gregorian") {
+            val g = JalaliHelper.jalaliToGregorian(jy, safeM, safeD)
+            viewYear = g.year
+            viewMonth = g.month
+        } else {
+            viewYear = jy
+            viewMonth = safeM
+        }
+    }
+
+    fun shiftCalendarPeriod(delta: Int) {
+        monthAnimDir = if (delta >= 0) 1 else -1
+        if (calModeYear) {
+            viewYear += delta
+        } else {
+            val (ny, nm) = NativeCalendarLogic.shiftMonth(viewYear, viewMonth, delta)
+            viewYear = ny
+            viewMonth = nm
+            if (calType == "gregorian") {
+                val j = JalaliHelper.gregorianToJalali(ny, nm, 1)
+                selJy = j.year; selJm = j.month; selJd = j.day
+            } else {
+                val maxD = JalaliHelper.jalaliMonthLength(ny, nm)
+                selJy = ny; selJm = nm; selJd = selJd.coerceAtMost(maxD)
+            }
+        }
+    }
+
+    fun setCalendarModeYear(yearMode: Boolean) {
+        calModeYear = yearMode
+    }
+
+    fun pickMonthFromYearView(m: Int) {
+        viewMonth = m.coerceIn(1, 12)
+        if (calType != "gregorian") {
+            selJy = viewYear
+            selJm = viewMonth
+            selJd = selJd.coerceAtMost(JalaliHelper.jalaliMonthLength(viewYear, viewMonth))
+        } else {
+            val j = JalaliHelper.gregorianToJalali(viewYear, viewMonth, 1)
+            selJy = j.year; selJm = j.month; selJd = j.day
+        }
+        calModeYear = false
+    }
+
+    fun setFullscreen(fs: Boolean) {
+        fullscreenCal = fs
+    }
+
+    // --- Occasions & Holidays ---
+    fun entriesForDay(jy: Int, jm: Int, jd: Int): List<OccasionEntry> =
+        holidayData.entriesFor(
+            y = jy,
+            m = jm,
+            d = jd,
+            lang = lang,
+            calType = calType,
+            userCity = city,
+            showWorldDays = showWorldDays,
+            showOccasions = showOccasions,
+            countryCode = countryCode
+        )
+
+    fun emergencyForToday(): List<OccasionEntry> =
+        holidayData.emergencyFor(todayJalali.year, todayJalali.month, todayJalali.day, lang, city)
+
+    fun refreshHolidaysOnline(onDone: ((Boolean) -> Unit)? = null) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                val txt = fetchHolidaysOnline() ?: return@withContext false
+                HolidayData.mergeAndSaveOnlineHolidays(appCtx, txt)
+                val reloaded = HolidayData.load(appCtx)
+                withContext(Dispatchers.Main) { holidayData = reloaded }
+                true
+            }
+            if (ok) syncWidgetsAndIcon(deferIcon = true)
+            onDone?.invoke(ok)
+        }
+    }
+
+    private suspend fun refreshHolidaysSilently() {
+        withContext(Dispatchers.IO) {
+            val lastSync = np.getLong("hol_last_sync_ms", 0L)
+            if (System.currentTimeMillis() - lastSync < 6 * 3600_000L) return@withContext
+            val txt = fetchHolidaysOnline() ?: return@withContext
+            HolidayData.mergeAndSaveOnlineHolidays(appCtx, txt)
+            np.edit().putLong("hol_last_sync_ms", System.currentTimeMillis()).apply()
+            val reloaded = HolidayData.load(appCtx)
+            withContext(Dispatchers.Main) { holidayData = reloaded }
+        }
+    }
+
+    // --- Weather & Location ---
+    fun refreshWeather() {
+        if (weatherLoading) return
+        weatherLoading = true
+        val targetLat = lat
+        val targetLon = lon
+        val tok = waqiToken
+        viewModelScope.launch {
+            val w = withContext(Dispatchers.IO) { fetchWeather(targetLat, targetLon, tok) }
+            if (w != null) weatherInfo = w
+            weatherLoading = false
+        }
+    }
+
+    fun selectCity(name: String, newLat: Double, newLon: Double, saveCustom: Boolean = false) {
+        city = name
+        lat = newLat
+        lon = newLon
+        np.edit()
+            .putString("city", name)
+            .putFloat("lat", newLat.toFloat())
+            .putFloat("lon", newLon.toFloat())
+            .apply()
+        if (saveCustom && OccasionsCatalog.presetCities.none { it.nameFa == name } && savedCities.none { it.nameFa == name }) {
+            val updated = savedCities + PresetCity(name, name, newLat, newLon)
+            savedCities = updated
+            saveCustomCitiesToPrefs(updated)
+        }
+        refreshWeather()
+    }
+
+    fun detectMyLocationAndCountry(updateCityToo: Boolean = true) {
+        viewModelScope.launch {
+            showToast(tr(lang, "در حال تشخیص مکان از شبکه...", "دۆزینەوەی شوێن...", "Detecting location..."))
+            val geo = withContext(Dispatchers.IO) { detectLocationByIp() }
+            if (geo != null) {
+                if (OccasionsCatalog.countries.any { it.code == geo.countryCode }) {
+                    updateCountryCode(geo.countryCode)
+                }
+                if (updateCityToo) {
+                    selectCity(geo.city, geo.lat, geo.lon, saveCustom = true)
+                }
+                showToast("📍 ${geo.city} (${geo.countryCode}) ✅")
+            } else {
+                showToast(tr(lang, "تشخیص خودکار مکان ناموفق بود", "سەرکەوتوو نەبوو", "Location detection failed"))
+            }
+        }
+    }
+
+    // --- Custom Countdowns ---
+    fun addCustomCountdown(title: String, emoji: String, jy: Int, jm: Int, jd: Int) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        val safeM = jm.coerceIn(1, 12)
+        val safeD = jd.coerceIn(1, JalaliHelper.jalaliMonthLength(jy, safeM))
+        val item = CustomCountdown(
+            id = System.currentTimeMillis(),
+            title = cleanTitle,
+            emoji = emoji.ifBlank { "🎯" },
+            jy = jy,
+            jm = safeM,
+            jd = safeD,
+            createdEpochDay = System.currentTimeMillis() / 86_400_000L
+        )
+        customCountdowns = customCountdowns + item
+        saveCountdownsToPrefs(customCountdowns)
+    }
+
+    fun removeCustomCountdown(id: Long) {
+        customCountdowns = customCountdowns.filterNot { it.id == id }
+        saveCountdownsToPrefs(customCountdowns)
+    }
+
+    // --- Market & Pro Suite ---
+    fun marketSourceLabel(): String = when (lang) {
+        "ku" -> marketSourceKu
+        "en" -> marketSourceEn
+        else -> marketSourceFa
+    }
+
+    fun refreshMarket() {
+        if (marketLoading) return
+        marketLoading = true
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { fetchMarketFull() }
+            marketItems = res.items
+            marketSourceFa = res.sourceFa
+            marketSourceKu = res.sourceKu
+            marketSourceEn = res.sourceEn
+            marketLive = res.live
+            marketLoading = false
+            checkTriggeredPriceAlerts(res.items)
+            syncMarketWidget()
+        }
+    }
+
+    fun toggleWatchlist(ico: String) {
+        if (ico.isBlank()) return
+        watchlistIds = if (ico in watchlistIds) watchlistIds - ico else watchlistIds + ico
+        np.edit().putStringSet("watchlist_icos", watchlistIds).apply()
+        syncMarketWidget()
+    }
+
+    fun addPortfolioHolding(ico: String, qty: Double) {
+        if (ico.isBlank() || qty <= 0.0 || qty.isNaN()) return
+        val existing = portfolio.firstOrNull { it.ico == ico }
+        portfolio = if (existing != null) {
+            portfolio.map { if (it.ico == ico) it.copy(qty = it.qty + qty) else it }
+        } else {
+            portfolio + PortfolioHolding(ico, qty)
+        }
+        savePortfolioToPrefs(portfolio)
+    }
+
+    fun removePortfolioHolding(ico: String) {
+        portfolio = portfolio.filterNot { it.ico == ico }
+        savePortfolioToPrefs(portfolio)
+    }
+
+    fun addPriceAlert(ico: String, targetPrice: Double, above: Boolean) {
+        if (ico.isBlank() || targetPrice <= 0.0) return
+        val item = PriceAlertItem(System.currentTimeMillis(), ico, targetPrice, above)
+        priceAlerts = priceAlerts + item
+        savePriceAlertsToPrefs(priceAlerts)
+    }
+
+    fun removePriceAlert(id: Long) {
+        priceAlerts = priceAlerts.filterNot { it.id == id }
+        savePriceAlertsToPrefs(priceAlerts)
+    }
+
+    private fun checkTriggeredPriceAlerts(items: List<MarketItem>) {
+        if (priceAlerts.isEmpty()) return
+        val byIco = items.associateBy { it.ico }
+        for (al in priceAlerts) {
+            val m = byIco[al.ico] ?: continue
+            if (m.price <= 0) continue
+            val hit = if (al.above) m.price >= al.targetPrice else m.price <= al.targetPrice
+            if (hit) {
+                showToast("🔔 ${m.displayName(lang)}: ${locDigits(lang, m.value)}")
+                break
+            }
+        }
+    }
+
+    // --- Birthdate & Horoscope ---
+    fun saveBirthDate(day: Int, month: Int, year: Int) {
+        val safeM = month.coerceIn(1, 12)
+        val safeY = year.coerceIn(1300, todayJalali.year)
+        val safeD = day.coerceIn(1, JalaliHelper.jalaliMonthLength(safeY, safeM))
+        birthDay = safeD
+        birthMonth = safeM
+        birthYear = safeY
+        hasSavedBirth = true
+        np.edit()
+            .putInt("b_day", safeD)
+            .putInt("b_mon", safeM)
+            .putInt("b_year", safeY)
+            .apply()
+        showToast(tr(lang, "تاریخ تولد ثبت شد 🎂", "لەدایکبوون تۆمار کرا 🎂", "Birthdate saved 🎂"))
+    }
+
+    fun nextFalReading() {
+        falNonce++
+    }
+
+    private suspend fun refreshDailyFalSilently() {
+        val txt = withContext(Dispatchers.IO) { fetchDailyFalOnline() }
+        if (txt != null) {
+            np.edit().putString("daily_fal_json", txt).apply()
+            dailyFalText = txt
+        }
+    }
+
+    // --- Notes, Checklists, Recurring & Habits ---
+    fun saveOrUpdateNote(note: NoteItem, isEdit: Boolean) {
+        if (isEdit) {
+            cancelReminder(appCtx, note.id)
+            notes = notes.map { if (it.id == note.id) note else it }
+        } else {
+            notes = notes + note
+        }
+        viewModelScope.launch(Dispatchers.IO) { NotesStore.save(appCtx, notes) }
+        scheduleReminder(appCtx, note)
+        syncWidgetsAndIcon(deferIcon = true)
+    }
+
+    fun toggleNoteDone(id: Long) {
+        notes = notes.map { if (it.id == id) it.copy(done = !it.done) else it }
+        viewModelScope.launch(Dispatchers.IO) { NotesStore.save(appCtx, notes) }
+        syncWidgetsAndIcon(deferIcon = true)
+    }
+
+    fun toggleNotePinned(id: Long) {
+        notes = notes.map { if (it.id == id) it.copy(pinned = !it.pinned) else it }
+        viewModelScope.launch(Dispatchers.IO) { NotesStore.save(appCtx, notes) }
+    }
+
+    fun toggleNoteChecklistLine(id: Long, lineIndex: Int) {
+        val target = notes.firstOrNull { it.id == id } ?: return
+        val lines = target.body.lines().toMutableList()
+        if (lineIndex !in lines.indices) return
+        val ln = lines[lineIndex]
+        lines[lineIndex] = when {
+            ln.trimStart().startsWith("- [x] ", ignoreCase = true) -> ln.replaceFirst(Regex("- \\[[xX]] "), "- [ ] ")
+            ln.trimStart().startsWith("- [ ] ") -> ln.replaceFirst("- [ ] ", "- [x] ")
+            ln.trimStart().startsWith("- ") -> ln.replaceFirst("- ", "- [x] ")
+            else -> ln
+        }
+        val updated = target.copy(body = lines.joinToString("\n"))
+        notes = notes.map { if (it.id == id) updated else it }
+        viewModelScope.launch(Dispatchers.IO) { NotesStore.save(appCtx, notes) }
+    }
+
+    fun deleteNote(id: Long) {
+        notes = notes.filterNot { it.id == id }
+        cancelReminder(appCtx, id)
+        viewModelScope.launch(Dispatchers.IO) { NotesStore.save(appCtx, notes) }
+        syncWidgetsAndIcon(deferIcon = true)
+    }
+
+    fun addRecurringReminder(title: String, amountToman: Long, freq: String, day: Int, month: Int = 1) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        val item = RecurringReminderItem(
+            id = System.currentTimeMillis(),
+            title = clean,
+            amountToman = amountToman.coerceAtLeast(0L),
+            freq = freq,
+            day = day.coerceIn(1, 31),
+            month = month.coerceIn(1, 12)
+        )
+        recurringItems = recurringItems + item
+        saveRecurringToPrefs(recurringItems)
+    }
+
+    fun removeRecurringReminder(id: Long) {
+        recurringItems = recurringItems.filterNot { it.id == id }
+        saveRecurringToPrefs(recurringItems)
+    }
+
+    fun addHabit(emoji: String, title: String) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        val item = HabitItem(
+            id = System.currentTimeMillis(),
+            emoji = emoji.ifBlank { "🔥" },
+            titleFa = clean
+        )
+        habits = habits + item
+        saveHabitsToPrefs(habits)
+    }
+
+    fun toggleHabitDay(habitId: Long, dateKey: String) {
+        habits = habits.map { h ->
+            if (h.id != habitId) h
+            else {
+                val next = if (dateKey in h.completedDays) h.completedDays - dateKey else h.completedDays + dateKey
+                h.copy(completedDays = next)
+            }
+        }
+        saveHabitsToPrefs(habits)
+    }
+
+    fun removeHabit(habitId: Long) {
+        habits = habits.filterNot { it.id == habitId }
+        saveHabitsToPrefs(habits)
+    }
+
+    // --- Pomodoro & Offline Ambient Soundscape ---
+    fun selectPomodoroPreset(minutes: Int) {
+        pomoRunning = false
+        pomoTickerJob?.cancel()
+        pomoPresetMin = minutes
+        pomoRemainingSec = minutes * 60
+        if (ambientSound != "off") soundEngine.setMode("off")
+    }
+
+    fun togglePomodoro() {
+        if (pomoRunning) {
+            pomoRunning = false
+            pomoTickerJob?.cancel()
+            soundEngine.setMode("off")
+        } else {
+            if (pomoRemainingSec <= 0) pomoRemainingSec = pomoPresetMin * 60
+            pomoRunning = true
+            pomoEndTimestampMs = System.currentTimeMillis() + pomoRemainingSec * 1000L
+            if (ambientSound != "off") soundEngine.setMode(ambientSound)
+            startPomoTicker()
+        }
+    }
+
+    fun resetPomodoro() {
+        pomoRunning = false
+        pomoTickerJob?.cancel()
+        pomoRemainingSec = pomoPresetMin * 60
+        soundEngine.setMode("off")
+    }
+
+    fun setAmbientSoundMode(mode: String) {
+        ambientSound = mode
+        if (pomoRunning) {
+            soundEngine.setMode(mode)
+        } else if (mode != "off") {
+            // Allow previewing / listening even when timer is paused, or toggle off cleanly
+            soundEngine.setMode(mode)
+        } else {
+            soundEngine.setMode("off")
+        }
+    }
+
+    private fun startPomoTicker() {
+        pomoTickerJob?.cancel()
+        pomoTickerJob = viewModelScope.launch {
+            while (pomoRunning) {
+                val remMs = pomoEndTimestampMs - System.currentTimeMillis()
+                if (remMs <= 0L) {
+                    pomoRemainingSec = 0
+                    pomoRunning = false
+                    soundEngine.setMode("off")
+                    recordPomodoroCompletion()
+                    notifyPomodoroDone()
+                    break
+                } else {
+                    pomoRemainingSec = ((remMs + 999L) / 1000L).toInt()
+                    delay(500L)
+                }
+            }
+        }
+    }
+
+    private fun loadPomoCompletedToday(): Int {
+        val tk = "${JalaliHelper.todayJalali().year}-${JalaliHelper.todayJalali().month}-${JalaliHelper.todayJalali().day}"
+        return if (np.getString("pomo_day_key", "") == tk) np.getInt("pomo_day_count", 0) else 0
+    }
+
+    private fun recordPomodoroCompletion() {
+        val tk = "${todayJalali.year}-${todayJalali.month}-${todayJalali.day}"
+        val next = loadPomoCompletedToday() + 1
+        pomoCompletedToday = next
+        np.edit().putString("pomo_day_key", tk).putInt("pomo_day_count", next).apply()
+        showToast(tr(lang, "🎉 جلسه تمرکز با موفقیت کامل شد!", "🎉 دانیشتنی تەرکیز تەواو بوو!", "🎉 Focus session complete!"))
+    }
+
+    private fun notifyPomodoroDone() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        try {
+            val chId = "smartcal_pomodoro_done"
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(chId, "تایمر تمرکز پومودورو", NotificationManager.IMPORTANCE_HIGH)
+                )
+            }
+            val n = NotificationCompat.Builder(appCtx, chId)
+                .setSmallIcon(R.drawable.ic_stat_calendar)
+                .setContentTitle(tr(lang, "⏱️ پایان جلسه تمرکز", "⏱️ کۆتایی تەرکیز", "⏱️ Focus Session Complete"))
+                .setContentText(tr(lang, "خسته نباشی! زمان استراحت کوتاه است.", "دەستخۆش! کاتی پشووە.", "Great job! Time for a short break."))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+            nm.notify(8801, n)
+        } catch (_: Exception) {}
+    }
+
+    // --- Backup, Restore & Reset ---
+    fun exportFullBackupJson(): String {
+        val root = JSONObject()
+        root.put("version", "2.0.0")
+        root.put("lang", lang)
+        root.put("themeMode", themeMode)
+        root.put("uiStyle", uiStyle)
+        root.put("fontName", fontName)
+        root.put("accent", accent)
+        root.put("fontPct", fontPct)
+        root.put("calType", calType)
+        root.put("firstDay", firstDay)
+        root.put("city", city)
+        root.put("lat", lat)
+        root.put("lon", lon)
+        if (hasSavedBirth) {
+            root.put("birthYear", birthYear)
+            root.put("birthMonth", birthMonth)
+            root.put("birthDay", birthDay)
+        }
+        root.put("notes", NotesStore.toJsonArray(notes))
+        root.put("portfolio", JSONArray(np.getString("portfolio_json", "[]") ?: "[]"))
+        root.put("priceAlerts", JSONArray(np.getString("price_alerts_json", "[]") ?: "[]"))
+        root.put("countdowns", JSONArray(np.getString("countdowns_json", "[]") ?: "[]"))
+        root.put("recurring", JSONArray(np.getString("recurring_json", "[]") ?: "[]"))
+        root.put("habits", JSONArray(np.getString("habits_json", "[]") ?: "[]"))
+        return root.toString(2)
+    }
+
+    fun importFullBackupJson(rawJson: String): Boolean {
+        return try {
+            val root = JSONObject(rawJson.trim())
+            root.optString("lang").takeIf { it in listOf("fa", "ku", "en") }?.let { lang = it }
+            root.optString("themeMode").takeIf { it in listOf("auto", "light", "dark") }?.let { themeMode = it }
+            root.optString("uiStyle").takeIf { it.isNotBlank() }?.let { uiStyle = it }
+            root.optString("fontName").takeIf { it.isNotBlank() }?.let { fontName = it }
+            if (root.has("accent")) accent = root.optInt("accent", 0).coerceIn(0, 5)
+            if (root.has("fontPct")) fontPct = NativeCalendarLogic.clampFontScalePct(root.optInt("fontPct", 100))
+            root.optString("calType").takeIf { it in listOf("jalali", "kurdish", "gregorian") }?.let { setCalTypeInternal(it) }
+            if (root.has("birthYear")) {
+                saveBirthDate(root.optInt("birthDay", 1), root.optInt("birthMonth", 1), root.optInt("birthYear", 1375))
+            }
+            root.optJSONArray("notes")?.let { arr ->
+                notes = NotesStore.parseJson(arr.toString())
+                NotesStore.save(appCtx, notes)
+            }
+            root.optJSONArray("portfolio")?.let { arr ->
+                np.edit().putString("portfolio_json", arr.toString()).apply()
+                portfolio = loadPortfolioFromPrefs()
+            }
+            root.optJSONArray("priceAlerts")?.let { arr ->
+                np.edit().putString("price_alerts_json", arr.toString()).apply()
+                priceAlerts = loadPriceAlertsFromPrefs()
+            }
+            root.optJSONArray("countdowns")?.let { arr ->
+                np.edit().putString("countdowns_json", arr.toString()).apply()
+                customCountdowns = loadCountdownsFromPrefs()
+            }
+            root.optJSONArray("recurring")?.let { arr ->
+                np.edit().putString("recurring_json", arr.toString()).apply()
+                recurringItems = loadRecurringFromPrefs()
+            }
+            root.optJSONArray("habits")?.let { arr ->
+                np.edit().putString("habits_json", arr.toString()).apply()
+                habits = loadHabitsFromPrefs()
+            }
+            persistCorePrefs(deferIcon = false)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun resetPreferencesToDefault() {
+        lang = "fa"
+        themeMode = "auto"
+        uiStyle = "android17"
+        fontName = "vazirmatn"
+        accent = 0
+        fontPct = 100
+        setCalTypeInternal("jalali")
+        firstDay = 0
+        weekends = setOf(6)
+        updateToggles(
+            newShowG = true,
+            newShowW = true,
+            newShowPrayer = true,
+            newAutoAtm = true,
+            newAutoFestive = true,
+            newSystemSync = false,
+            newHaptic = true,
+            newShowWorldDays = true,
+            newShowOccasions = true
+        )
+        persistCorePrefs(deferIcon = false)
+        showToast(tr(lang, "تنظیمات به حالت پیش‌فرض بازگشت ✅", "گەڕایەوە سەر بنەڕەت ✅", "Reset to defaults ✅"))
+    }
+
+    // --- 3-Widget + Dynamic Icon Synchronization ---
+    fun syncWidgetsAndIcon(deferIcon: Boolean) {
+        val currentLang = lang
+        val currentCal = calType
+        val currentStyle = effectiveUiStyle()
+        val currentThemeMode = themeMode
+        val accentHex = String.format(
+            Locale.US,
+            "#%06X",
+            0xFFFFFF and listOf(0x1B6EF3, 0x0D9488, 0x7C3AED, 0xE11D48, 0xD97706, 0x16A34A)[accent.coerceIn(0, 5)]
+        )
+        val fd = firstDay
+        val wknds = weekends
+        val curNotes = notes
+        val curHolidays = holidayData
+        val curCity = city
+        val curCountry = countryCode
+        val curWorld = showWorldDays
+        val curOcc = showOccasions
+
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                IconUpdater.updatePreferencesAndIcon(appCtx, currentCal, currentLang, deferIconSwitch = deferIcon)
+            } catch (_: Exception) {}
+
+            try {
+                SmartCalWidgetProvider.saveTheme(appCtx, currentStyle, currentThemeMode, accentHex, currentCal, currentLang)
+            } catch (_: Exception) {}
+
+            if (holidaysReady) {
+                try {
+                    val isGreg = currentCal == "gregorian" || currentLang == "en"
+                    val holArr = JSONArray()
+                    val remArr = JSONArray()
+                    val evArr = JSONArray()
+                    val noteArr = JSONArray()
+                    val noteDaySet = curNotes.mapTo(HashSet()) { it.dateKey }
+
+                    if (isGreg) {
+                        val baseGy = Calendar.getInstance().get(Calendar.YEAR)
+                        for (gy in (baseGy - 1)..(baseGy + 1)) {
+                            for (gm in 1..12) {
+                                val dim = JalaliHelper.gregorianMonthLength(gy, gm)
+                                for (gd in 1..dim) {
+                                    val j = JalaliHelper.gregorianToJalali(gy, gm, gd)
+                                    val evs = curHolidays.entriesFor(j.year, j.month, j.day, currentLang, currentCal, curCity, curWorld, curOcc, curCountry)
+                                    val k = "$gy-$gm-$gd"
+                                    val hasH = evs.any { it.isHoliday }
+                                    val hasR = !hasH && evs.any { it.isRemote }
+                                    if (hasH) holArr.put(k)
+                                    if (hasR) remArr.put(k)
+                                    if (evs.isNotEmpty()) evArr.put(k)
+                                    if ("${j.year}-${j.month}-${j.day}" in noteDaySet) noteArr.put(k)
+                                }
+                            }
+                        }
+                    } else {
+                        val baseJy = todayJalali.year
+                        for (jy in (baseJy - 1)..(baseJy + 1)) {
+                            for (jm in 1..12) {
+                                val dim = JalaliHelper.jalaliMonthLength(jy, jm)
+                                for (jd in 1..dim) {
+                                    val evs = curHolidays.entriesFor(jy, jm, jd, currentLang, currentCal, curCity, curWorld, curOcc, curCountry)
+                                    val k = "$jy-$jm-$jd"
+                                    val hasH = evs.any { it.isHoliday }
+                                    val hasR = !hasH && evs.any { it.isRemote }
+                                    if (hasH) holArr.put(k)
+                                    if (hasR) remArr.put(k)
+                                    if (evs.isNotEmpty()) evArr.put(k)
+                                    if (k in noteDaySet) noteArr.put(k)
+                                }
+                            }
+                        }
+                    }
+
+                    val syncObj = JSONObject().apply {
+                        put("firstDay", fd)
+                        put("weekends", JSONArray().apply { wknds.sorted().forEach { put(it) } })
+                        put("holidays", holArr)
+                        put("remotes", remArr)
+                        put("events", evArr)
+                        put("notes", noteArr)
+                    }
+                    SmartCalMonthWidgetProvider.saveCalendarSync(appCtx, syncObj.toString())
+                } catch (_: Exception) {}
+            }
+            syncMarketWidget()
+        }
+    }
+
+    private fun syncMarketWidget() {
+        try {
+            val items = marketItems
+            val prioritized = items.sortedByDescending { it.ico in watchlistIds }.take(4)
+            val ratesArr = JSONArray()
+            for (m in prioritized) {
+                ratesArr.put(
+                    JSONObject().apply {
+                        put("n", m.displayName(lang))
+                        put("p", locDigits(lang, if (lang == "en") m.value.replace("تومان", "Toman") else m.value))
+                        put("c", locDigits(lang, m.change.ifBlank { "0%" }))
+                    }
+                )
+            }
+            val tk = "${todayJalali.year}-${todayJalali.month}-${todayJalali.day}"
+            val openToday = notes.filter { it.dateKey == tk && !it.done }
+            val payload = JSONObject().apply {
+                put("rates", ratesArr)
+                put("taskCount", openToday.size)
+                put("firstTask", openToday.firstOrNull()?.title.orEmpty())
+            }
+            SmartCalMarketWidgetProvider.saveMarketData(appCtx, payload.toString())
+        } catch (_: Exception) {}
+    }
+
+    // --- Prefs Serialization Helpers ---
+    private fun loadWeekendSet(): Set<Int> {
+        val csv = np.getString("weekends_csv", "6") ?: "6"
+        val parsed = csv.split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { d -> d in 0..6 } }.toSet()
+        return parsed.ifEmpty { setOf(6) }
+    }
+
+    private fun loadCountdownsFromPrefs(): List<CustomCountdown> {
+        val raw = np.getString("countdowns_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        CustomCountdown(
+                            id = o.optLong("id"),
+                            title = o.optString("title"),
+                            emoji = o.optString("emoji", "🎯"),
+                            jy = o.optInt("jy", todayJalali.year),
+                            jm = o.optInt("jm", 1),
+                            jd = o.optInt("jd", 1),
+                            createdEpochDay = o.optLong("createdEpochDay", 0L)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun saveCountdownsToPrefs(list: List<CustomCountdown>) {
+        val arr = JSONArray()
+        for (c in list) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", c.id); put("title", c.title); put("emoji", c.emoji)
+                    put("jy", c.jy); put("jm", c.jm); put("jd", c.jd)
+                    put("createdEpochDay", c.createdEpochDay)
+                }
+            )
+        }
+        np.edit().putString("countdowns_json", arr.toString()).apply()
+    }
+
+    private fun loadPortfolioFromPrefs(): List<PortfolioHolding> {
+        val raw = np.getString("portfolio_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val ico = o.optString("ico")
+                    val qty = o.optDouble("qty", 0.0)
+                    if (ico.isNotBlank() && qty > 0) add(PortfolioHolding(ico, qty))
+                }
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun savePortfolioToPrefs(list: List<PortfolioHolding>) {
+        val arr = JSONArray()
+        for (p in list) arr.put(JSONObject().apply { put("ico", p.ico); put("qty", p.qty) })
+        np.edit().putString("portfolio_json", arr.toString()).apply()
+    }
+
+    private fun loadPriceAlertsFromPrefs(): List<PriceAlertItem> {
+        val raw = np.getString("price_alerts_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        PriceAlertItem(
+                            id = o.optLong("id"),
+                            ico = o.optString("ico"),
+                            targetPrice = o.optDouble("targetPrice", 0.0),
+                            above = o.optBoolean("above", true)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun savePriceAlertsToPrefs(list: List<PriceAlertItem>) {
+        val arr = JSONArray()
+        for (a in list) {
+            arr.put(JSONObject().apply { put("id", a.id); put("ico", a.ico); put("targetPrice", a.targetPrice); put("above", a.above) })
+        }
+        np.edit().putString("price_alerts_json", arr.toString()).apply()
+    }
+
+    private fun loadRecurringFromPrefs(): List<RecurringReminderItem> {
+        val raw = np.getString("recurring_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        RecurringReminderItem(
+                            id = o.optLong("id"),
+                            title = o.optString("title"),
+                            amountToman = o.optLong("amountToman", 0L),
+                            freq = o.optString("freq", "monthly"),
+                            day = o.optInt("day", 1),
+                            month = o.optInt("month", 1)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun saveRecurringToPrefs(list: List<RecurringReminderItem>) {
+        val arr = JSONArray()
+        for (r in list) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", r.id); put("title", r.title); put("amountToman", r.amountToman)
+                    put("freq", r.freq); put("day", r.day); put("month", r.month)
+                }
+            )
+        }
+        np.edit().putString("recurring_json", arr.toString()).apply()
+    }
+
+    private fun loadHabitsFromPrefs(): List<HabitItem> {
+        val raw = np.getString("habits_json", null)
+        if (raw != null) {
+            try {
+                val arr = JSONArray(raw)
+                val parsed = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val daysArr = o.optJSONArray("days")
+                        val days = buildSet {
+                            if (daysArr != null) {
+                                for (j in 0 until daysArr.length()) add(daysArr.optString(j))
+                            }
+                        }
+                        add(
+                            HabitItem(
+                                id = o.optLong("id", i + 1L),
+                                emoji = o.optString("emoji", "🔥"),
+                                titleFa = o.optString("titleFa"),
+                                titleKu = o.optString("titleKu", o.optString("titleFa")),
+                                titleEn = o.optString("titleEn", o.optString("titleFa")),
+                                completedDays = days
+                            )
+                        )
+                    }
+                }
+                if (parsed.isNotEmpty()) return parsed
+            } catch (_: Exception) {}
+        }
+
+        // Migrate legacy v1.3 single habit if present, plus seed default trilingual habits matching PWA/Android
+        val legacyTitle = np.getString("habit", "")?.trim().orEmpty()
+        val legacyDays = np.getStringSet("habit_days", emptySet())?.toSet().orEmpty()
+        val defaults = mutableListOf(
+            HabitItem(101L, "💧", "نوشیدن ۸ لیوان آب", "خواردنەوەی ٨ پەرداخ ئاو", "Drink 8 glasses of water"),
+            HabitItem(102L, "📚", "۲۰ دقیقه مطالعه", "٢٠ خولەک خوێندنەوە", "20 min daily reading"),
+            HabitItem(103L, "🚶", "پیاده‌روی و تحرک روزانه", "پیاسە و جووڵەی ڕۆژانە", "Daily walk & exercise")
+        )
+        if (legacyTitle.isNotEmpty() || legacyDays.isNotEmpty()) {
+            defaults.add(0, HabitItem(100L, "⭐", legacyTitle.ifEmpty { "عادت روزانه من" }, completedDays = legacyDays))
+        }
+        return defaults
+    }
+
+    private fun saveHabitsToPrefs(list: List<HabitItem>) {
+        val arr = JSONArray()
+        for (h in list) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", h.id)
+                    put("emoji", h.emoji)
+                    put("titleFa", h.titleFa)
+                    put("titleKu", h.titleKu)
+                    put("titleEn", h.titleEn)
+                    put("days", JSONArray().apply { h.completedDays.forEach { put(it) } })
+                }
+            )
+        }
+        np.edit().putString("habits_json", arr.toString()).apply()
+    }
+
+    private fun loadCustomCitiesFromPrefs(): List<PresetCity> {
+        val raw = np.getString("custom_cities_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val n = o.optString("name")
+                    val la = o.optDouble("lat", Double.NaN)
+                    val lo = o.optDouble("lon", Double.NaN)
+                    if (n.isNotBlank() && !la.isNaN() && !lo.isNaN()) {
+                        add(PresetCity(n, n, la, lo))
+                    }
+                }
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun saveCustomCitiesToPrefs(list: List<PresetCity>) {
+        val arr = JSONArray()
+        for (c in list) arr.put(JSONObject().apply { put("name", c.nameFa); put("lat", c.lat); put("lon", c.lon) })
+        np.edit().putString("custom_cities_json", arr.toString()).apply()
+    }
+}

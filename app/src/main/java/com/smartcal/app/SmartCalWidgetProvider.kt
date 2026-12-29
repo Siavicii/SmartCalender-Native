@@ -52,7 +52,7 @@ class SmartCalWidgetProvider : AppWidgetProvider() {
         )
         val KU_MONTHS = arrayOf(
             "خاکەلێوە", "گوڵان", "جۆزەردان", "پووشپەڕ", "گەلاوێژ", "خەرمانان",
-            "ڕەزبەر", "گەڵاڕێزان", "سەرماوەز", "بەفرانبار", "ڕێبەندان", "ڕەشەمە"
+            "ڕەزبەر", "گەڵاڕێزان", "سەرماوەز", "بەفرانبار", "ڕێبەندان", "ڕەشەمێ"
         )
         val EN_MONTHS_SHORT = arrayOf(
             "Jan", "Feb", "Mar", "Apr", "May", "Jun",

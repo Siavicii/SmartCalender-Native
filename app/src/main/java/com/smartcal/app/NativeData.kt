@@ -12,48 +12,31 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 /**
- * Native data layer for SmartCalender (weather, city search, market, holidays).
+ * Native data layer for SmartCalender (weather, IP geolocation, city search, market, holidays).
  *
  * Threading (ANR): every function here performs blocking network I/O.
- * Callers MUST invoke them off the main thread, e.g. from
- * `withContext(Dispatchers.IO) { fetchWeather(...) }`. Never call from the
- * UI/main thread — that would freeze the UI and risk an ANR.
+ * Callers MUST invoke them off the main thread (`Dispatchers.IO`).
  *
  * Security (OWASP MASVS-NETWORK): HTTPS only (cleartext and downgrade
  * redirects are refused), bounded timeouts, bounded response size,
- * URL-encoded user input, defensive JSON parsing, no secrets and no logging
- * of response bodies.
- *
- * Dependencies: Android SDK (org.json) + java.net only.
+ * URL-encoded user input, defensive JSON parsing.
  */
-
-/** Minimal HTTPS GET helper. Returns the body as text, or null on any failure. */
 object NativeNet {
 
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 10_000
     private const val MAX_REDIRECTS = 3
-
-    // Hard cap so a hostile/broken endpoint cannot exhaust memory.
     private const val MAX_BODY_BYTES = 5 * 1024 * 1024
+    private const val USER_AGENT = "SmartCalender-Native/2.0 (Android)"
 
-    private const val USER_AGENT = "SmartCalender-Native/1.0 (Android)"
-
-    /**
-     * Blocking HTTPS GET. Returns null for non-HTTPS URLs, non-2xx status,
-     * oversized bodies, timeouts, and any I/O error. Redirects are followed
-     * manually (max [MAX_REDIRECTS]) and only to HTTPS targets.
-     * Must be called off the main thread.
-     */
     fun get(url: String): String? {
         var current = url
         repeat(MAX_REDIRECTS + 1) {
             val parsed = try {
                 URL(current)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 return null
             }
-            // HTTPS only: refuse cleartext and exotic schemes outright.
             if (!parsed.protocol.equals("https", ignoreCase = true)) return null
 
             var connection: HttpURLConnection? = null
@@ -62,7 +45,7 @@ object NativeNet {
                     requestMethod = "GET"
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
-                    instanceFollowRedirects = false // handled manually, HTTPS-only
+                    instanceFollowRedirects = false
                     setRequestProperty("User-Agent", USER_AGENT)
                     setRequestProperty("Accept", "application/json, text/plain, */*")
                 }
@@ -71,18 +54,17 @@ object NativeNet {
                     in 200..299 -> return readBody(connection)
                     301, 302, 303, 307, 308 -> {
                         val location = connection.getHeaderField("Location") ?: return null
-                        // Resolve relative redirects, then re-validate scheme next loop.
                         current = URL(parsed, location).toString()
                     }
                     else -> return null
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 return null
             } finally {
                 connection?.disconnect()
             }
         }
-        return null // too many redirects
+        return null
     }
 
     private fun readBody(connection: HttpURLConnection): String? {
@@ -106,7 +88,54 @@ object NativeNet {
 }
 
 // ---------------------------------------------------------------------------
-// Weather
+// Zero-permission IP Geolocation ("مکان من" / Country Auto-Detect)
+// ---------------------------------------------------------------------------
+
+data class IpLocationResult(
+    val city: String,
+    val countryCode: String,
+    val countryName: String,
+    val lat: Double,
+    val lon: Double
+)
+
+fun detectLocationByIp(): IpLocationResult? {
+    try {
+        val body = NativeNet.get("https://ipwho.is/?lang=en")
+        if (body != null) {
+            val o = JSONObject(body)
+            if (o.optBoolean("success", true)) {
+                val lat = o.optDouble("latitude", Double.NaN)
+                val lon = o.optDouble("longitude", Double.NaN)
+                val city = o.optString("city").trim()
+                val cc = o.optString("country_code").trim().uppercase(Locale.US)
+                val cn = o.optString("country").trim()
+                if (!lat.isNaN() && !lon.isNaN() && city.isNotEmpty()) {
+                    return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon)
+                }
+            }
+        }
+    } catch (_: Exception) {}
+
+    try {
+        val body = NativeNet.get("https://get.geojs.io/v1/ip/geo.json")
+        if (body != null) {
+            val o = JSONObject(body)
+            val lat = o.optString("latitude").toDoubleOrNull()
+            val lon = o.optString("longitude").toDoubleOrNull()
+            val city = o.optString("city").trim()
+            val cc = o.optString("country_code").trim().uppercase(Locale.US)
+            val cn = o.optString("country").trim()
+            if (lat != null && lon != null && city.isNotEmpty()) {
+                return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon)
+            }
+        }
+    } catch (_: Exception) {}
+    return null
+}
+
+// ---------------------------------------------------------------------------
+// Weather + UV + Sunrise/Sunset + AQI (Open-Meteo + optional WAQI token)
 // ---------------------------------------------------------------------------
 
 data class DayForecast(
@@ -126,16 +155,14 @@ data class WeatherInfo(
     val isDay: Boolean,
     val daily: List<DayForecast>,
     val aqi: Int?,
-    val pm25: Double?
+    val pm25: Double?,
+    val uvMax: Double = 0.0,
+    val rainProbToday: Int = 0,
+    val sunrise: String = "",
+    val sunset: String = ""
 )
 
-/**
- * Current weather + 5-day forecast (Open-Meteo) merged with air quality.
- * AQI/PM2.5 are best-effort: if that request fails they are null while the
- * weather still returns. Returns null if the weather request itself fails.
- * Blocking — call from Dispatchers.IO.
- */
-fun fetchWeather(lat: Double, lon: Double): WeatherInfo? {
+fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo? {
     if (lat.isNaN() || lon.isNaN() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
     val latStr = String.format(Locale.US, "%.6f", lat)
     val lonStr = String.format(Locale.US, "%.6f", lon)
@@ -145,28 +172,41 @@ fun fetchWeather(lat: Double, lon: Double): WeatherInfo? {
         "&current=temperature_2m,apparent_temperature,relative_humidity_2m," +
         "precipitation,weather_code,wind_speed_10m,is_day" +
         "&daily=weather_code,temperature_2m_max,temperature_2m_min," +
-        "precipitation_probability_max" +
-        "&forecast_days=5&timezone=auto"
+        "precipitation_probability_max,uv_index_max,sunrise,sunset" +
+        "&forecast_days=6&timezone=auto"
 
     val body = NativeNet.get(weatherUrl) ?: return null
     val root = try {
         JSONObject(body)
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         return null
     }
     val current = root.optJSONObject("current") ?: return null
-
     val temp = current.optDouble("temperature_2m", Double.NaN)
     if (temp.isNaN()) return null
 
     val daily = mutableListOf<DayForecast>()
+    var uvMax = 0.0
+    var rainProbToday = 0
+    var sunriseStr = ""
+    var sunsetStr = ""
     root.optJSONObject("daily")?.let { d ->
         val dates = d.optJSONArray("time")
         val codes = d.optJSONArray("weather_code")
         val maxes = d.optJSONArray("temperature_2m_max")
         val mins = d.optJSONArray("temperature_2m_min")
         val rains = d.optJSONArray("precipitation_probability_max")
+        val uvs = d.optJSONArray("uv_index_max")
+        val rises = d.optJSONArray("sunrise")
+        val sets = d.optJSONArray("sunset")
         val count = dates?.length() ?: 0
+        if (count > 0) {
+            val u0 = uvs?.optDouble(0, 0.0) ?: 0.0
+            if (!u0.isNaN()) uvMax = u0
+            rainProbToday = rains?.optInt(0, 0) ?: 0
+            sunriseStr = rises?.optString(0).orEmpty().substringAfter('T', "")
+            sunsetStr = sets?.optString(0).orEmpty().substringAfter('T', "")
+        }
         for (i in 0 until count) {
             val date = dates?.optString(i).orEmpty()
             if (date.isEmpty()) continue
@@ -180,24 +220,38 @@ fun fetchWeather(lat: Double, lon: Double): WeatherInfo? {
         }
     }
 
-    // Air quality is optional enrichment; never fail the weather for it.
     var aqi: Int? = null
     var pm25: Double? = null
-    try {
-        val aqiUrl = "https://air-quality-api.open-meteo.com/v1/air-quality" +
-            "?latitude=$latStr&longitude=$lonStr&current=pm2_5,us_aqi&timezone=auto"
-        val aqiBody = NativeNet.get(aqiUrl)
-        if (aqiBody != null) {
-            val aqiCurrent = JSONObject(aqiBody).optJSONObject("current")
-            if (aqiCurrent != null) {
-                val aqiValue = aqiCurrent.optDouble("us_aqi", Double.NaN)
-                if (!aqiValue.isNaN()) aqi = aqiValue.roundToLong().toInt()
-                val pmValue = aqiCurrent.optDouble("pm2_5", Double.NaN)
-                if (!pmValue.isNaN()) pm25 = pmValue
+    val cleanToken = waqiToken.trim()
+    if (cleanToken.isNotEmpty()) {
+        try {
+            val encTok = URLEncoder.encode(cleanToken, StandardCharsets.UTF_8.name())
+            val waqiBody = NativeNet.get("https://api.waqi.info/feed/geo:$latStr;$lonStr/?token=$encTok")
+            if (waqiBody != null) {
+                val wo = JSONObject(waqiBody)
+                if (wo.optString("status") == "ok") {
+                    val data = wo.optJSONObject("data")
+                    val v = data?.optInt("aqi", -1) ?: -1
+                    if (v >= 0) aqi = v
+                }
             }
-        }
-    } catch (e: Exception) {
-        // Keep aqi/pm25 null.
+        } catch (_: Exception) {}
+    }
+    if (aqi == null) {
+        try {
+            val aqiUrl = "https://air-quality-api.open-meteo.com/v1/air-quality" +
+                "?latitude=$latStr&longitude=$lonStr&current=pm2_5,us_aqi&timezone=auto"
+            val aqiBody = NativeNet.get(aqiUrl)
+            if (aqiBody != null) {
+                val aqiCurrent = JSONObject(aqiBody).optJSONObject("current")
+                if (aqiCurrent != null) {
+                    val aqiValue = aqiCurrent.optDouble("us_aqi", Double.NaN)
+                    if (!aqiValue.isNaN()) aqi = aqiValue.roundToLong().toInt()
+                    val pmValue = aqiCurrent.optDouble("pm2_5", Double.NaN)
+                    if (!pmValue.isNaN()) pm25 = pmValue
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     return WeatherInfo(
@@ -209,7 +263,11 @@ fun fetchWeather(lat: Double, lon: Double): WeatherInfo? {
         isDay = current.optInt("is_day", 1) == 1,
         daily = daily,
         aqi = aqi,
-        pm25 = pm25
+        pm25 = pm25,
+        uvMax = uvMax,
+        rainProbToday = rainProbToday,
+        sunrise = sunriseStr,
+        sunset = sunsetStr
     )
 }
 
@@ -224,16 +282,13 @@ data class CityResult(
     val country: String
 )
 
-/**
- * Geocoding search (Open-Meteo, Persian names). Returns up to 6 results,
- * empty list on no match or any failure. Blocking — call from Dispatchers.IO.
- */
-fun searchCity(q: String): List<CityResult> {
+fun searchCity(q: String, lang: String = "fa"): List<CityResult> {
     val query = q.trim()
     if (query.isEmpty()) return emptyList()
     val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+    val apiLang = if (lang == "en") "en" else "fa"
     val url = "https://geocoding-api.open-meteo.com/v1/search" +
-        "?name=$encoded&count=6&language=fa&format=json"
+        "?name=$encoded&count=8&language=$apiLang&format=json"
     val body = NativeNet.get(url) ?: return emptyList()
     return try {
         val results = JSONObject(body).optJSONArray("results") ?: return emptyList()
@@ -249,7 +304,7 @@ fun searchCity(q: String): List<CityResult> {
                 add(CityResult(name = name, lat = lat, lon = lon, country = country))
             }
         }
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         emptyList()
     }
 }
@@ -259,24 +314,30 @@ fun searchCity(q: String): List<CityResult> {
 // ---------------------------------------------------------------------------
 
 data class MarketItem(
-    val label: String,          // fa label (web market.js n)
+    val label: String,
     val value: String,
     val change: String,
-    val cat: String = "fx",     // "gold" | "fx" (web payload gold[]/fx[])
+    val cat: String = "fx",
     val labelKu: String = label,
     val labelEn: String = label,
-    val price: Double = 0.0
+    val price: Double = 0.0,
+    val ico: String = ""
+) {
+    fun displayName(lang: String): String = when (lang) {
+        "ku" -> labelKu
+        "en" -> labelEn
+        else -> label
+    }
+}
+
+data class MarketResult(
+    val items: List<MarketItem>,
+    val sourceFa: String,
+    val sourceKu: String,
+    val sourceEn: String,
+    val live: Boolean
 )
 
-data class MarketResult(val items: List<MarketItem>, val sourceFa: String, val sourceKu: String, val sourceEn: String, val live: Boolean)
-
-/**
- * Port of web js/market.js fetchMarket() (Siavicii/SmartCalender-Android):
- * TGJU live (call5/call4 via SmartCal proxy + direct) -> Nobitex usdt/paxg ->
- * Wallex -> Tetherland -> open.er-api + gold-api XAU/XAG -> baseline fallback.
- * Same keys, thresholds, derivations (g18 from ounce, coins from g18) and
- * labels as the web version. Blocking — call from Dispatchers.IO.
- */
 private const val SMARTCAL_PROXY = "https://smartcal-proxy.siavash-hesami.workers.dev"
 
 private fun getViaProxy(target: String): String? {
@@ -312,11 +373,9 @@ private fun parseTgjuNode(node: JSONObject?, divBy10: Boolean = true): TgjuNode 
 }
 
 fun fetchMarketFull(): MarketResult {
-    // LATEST_MARKET_BASELINE from web market.js (last-resort only)
     val bUsd = 268500.0; val bOunce = 3862.0
     val bust = System.currentTimeMillis().toString()
 
-    // 1) TGJU live (web fetchTgjuLive)
     var tg: Map<String, TgjuNode>? = null
     for (host in listOf("call5", "call4")) {
         try {
@@ -344,7 +403,6 @@ fun fetchMarketFull(): MarketResult {
         } catch (_: Exception) {}
     }
 
-    // 2) Iranian crypto USDT (web fetchCryptoIrStats): Nobitex -> Wallex -> Tetherland
     var usdtToman: Double? = null; var usdtChg: Double? = null; var paxgChg: Double? = null
     try {
         val txt = getViaProxy("https://api.nobitex.ir/market/stats?srcCurrency=usdt,paxg&dstCurrency=rls&_t=$bust")
@@ -368,7 +426,6 @@ fun fetchMarketFull(): MarketResult {
         if (p != null && p in 50000.0..900000.0) { usdtToman = p; usdtChg = u.optDouble("diff24d", Double.NaN).takeUnless { d -> d.isNaN() } }
     } catch (_: Exception) {}
 
-    // 3) Global FX + gold/silver ounce (web fetchGlobalFxAndGold)
     var ratioEur = 295400.0 / 268500; var ratioGbp = 351200.0 / 268500
     var ratioAed = 73150.0 / 268500; var ratioTry = 5365.0 / 268500; var ratioCad = 192100.0 / 268500
     var fxUpdated = false; var ounceGlobal: Double? = null; var silverOz: Double? = null
@@ -390,16 +447,17 @@ fun fetchMarketFull(): MarketResult {
         if (price != null && price > 10) silverOz = Math.round(price * 100) / 100.0
     } catch (_: Exception) {}
 
-    // 4) Compose payload exactly like web fetchMarket()
     val live: Boolean
     val srcFa: String; val srcKu: String; val srcEn: String
     val usdPrice: Double
     when {
         tg != null && tg["usd"]!!.p >= 50000 -> { usdPrice = tg["usd"]!!.p; live = true; srcFa = "TGJU زنده"; srcKu = "TGJU زیندوو"; srcEn = "TGJU live" }
         usdtToman != null -> { usdPrice = usdtToman!!; live = true; srcFa = "بازار لحظه‌ای تتر / تومان"; srcKu = "بازاڕی تێتەر"; srcEn = "USDT/Toman market" }
-        else -> { usdPrice = bUsd; live = false
+        else -> {
+            usdPrice = bUsd; live = false
             srcFa = if (fxUpdated) "نرخ جهانی + آخرین نرخ آزاد" else "آخرین نرخ ثبت‌شده"
-            srcKu = "دوایین نرخی تۆمارکراو"; srcEn = "Last recorded rates" }
+            srcKu = "دوایین نرخی تۆمارکراو"; srcEn = "Last recorded rates"
+        }
     }
     val ouncePrice = tg?.get("ounce")?.p?.takeIf { it >= 1800 } ?: ounceGlobal ?: bOunce
     val calcG18 = Math.round((ouncePrice / 31.1035) * 0.75 * usdPrice * 0.992 / 100) * 100.0
@@ -415,33 +473,38 @@ fun fetchMarketFull(): MarketResult {
         return formatChange(if (dp != null && dp != 0.0) dp else fallback ?: Double.NaN)
     }
     fun toman(v: Double) = "${formatGrouped(v)} تومان"
+
+    val eurP = fxPrice("eur", ratioEur, 50.0)
+    val gbpP = fxPrice("gbp", ratioGbp, 50.0)
+    val aedP = fxPrice("aed", ratioAed, 10.0)
+    val tryPr = fxPrice("tryP", ratioTry, 5.0)
+    val cadP = fxPrice("cad", ratioCad, 50.0)
+
     val items = mutableListOf(
-        MarketItem("طلای ۱۸ عیار (هر گرم)", toman(g18Price), chg("g18", paxgChg), "gold", "زێڕی ١٨ عەیار (گرام)", "18K gold (gram)", g18Price),
-        MarketItem("طلای ۲۴ عیار (هر گرم)", toman(g24Price), chg("g24", tg?.get("g18")?.dp ?: paxgChg), "gold", "زێڕی ٢٤ عەیار (گرام)", "24K gold (gram)", g24Price),
-        MarketItem("سکه امامی (تمام)", toman(emamiPrice), chg("emami", null), "gold", "سکەی ئیمامی", "Emami coin", emamiPrice),
-        MarketItem("نیم‌سکه بهار آزادی", toman(nimPrice), chg("nim", null), "gold", "نیو سکە", "Half coin", nimPrice),
-        MarketItem("ربع‌سکه بهار آزادی", toman(robPrice), chg("rob", null), "gold", "چارەکە سکە", "Quarter coin", robPrice),
-        MarketItem("انس جهانی طلا", "$" + formatGrouped(ouncePrice), chg("ounce", null), "gold", "ئۆنسی جیهانی زێڕ", "Gold ounce", ouncePrice)
+        MarketItem("طلای ۱۸ عیار (هر گرم)", toman(g18Price), chg("g18", paxgChg), "gold", "زێڕی ١٨ عەیار (گرام)", "18K gold (gram)", g18Price, "g18"),
+        MarketItem("طلای ۲۴ عیار (هر گرم)", toman(g24Price), chg("g24", tg?.get("g18")?.dp ?: paxgChg), "gold", "زێڕی ٢٤ عەیار (گرام)", "24K gold (gram)", g24Price, "g24"),
+        MarketItem("سکه امامی (تمام)", toman(emamiPrice), chg("emami", null), "gold", "سکەی ئیمامی", "Emami coin", emamiPrice, "emami"),
+        MarketItem("نیم‌سکه بهار آزادی", toman(nimPrice), chg("nim", null), "gold", "نیو سکە", "Half coin", nimPrice, "nim"),
+        MarketItem("ربع‌سکه بهار آزادی", toman(robPrice), chg("rob", null), "gold", "چارەکە سکە", "Quarter coin", robPrice, "rob"),
+        MarketItem("انس جهانی طلا", "$" + formatGrouped(ouncePrice), chg("ounce", null), "gold", "ئۆنسی جیهانی زێڕ", "Gold ounce", ouncePrice, "ounce")
     )
     tg?.get("silver_g")?.p?.takeIf { it > 0 }?.let {
-        items += MarketItem("نقره ۹۹۹ (هر گرم)", toman(it), chg("silver_g", null), "gold", "زیوی ٩٩٩ (گرام)", "Silver 999 (gram)", it)
+        items += MarketItem("نقره ۹۹۹ (هر گرم)", toman(it), chg("silver_g", null), "gold", "زیوی ٩٩٩ (گرام)", "Silver 999 (gram)", it, "silver_g")
     }
-    silverOz?.let { items += MarketItem("انس جهانی نقره", "$" + formatGrouped(it, 2), "", "gold", "ئۆنسی جیهانی زیو", "Silver ounce", it) }
+    silverOz?.let { items += MarketItem("انس جهانی نقره", "$" + formatGrouped(it, 2), "", "gold", "ئۆنسی جیهانی زیو", "Silver ounce", it, "silver_oz") }
     items += listOf(
-        MarketItem("دلار آمریکا (بازار آزاد)", toman(usdPrice), chg("usd", usdtChg), "fx", "دۆلاری ئەمریکا", "US dollar (free market)", usdPrice),
-        MarketItem("یورو اروپا (EUR)", toman(fxPrice("eur", ratioEur, 50.0)), chg("eur", null), "fx", "یۆرۆ (EUR)", "Euro (EUR)", fxPrice("eur", ratioEur, 50.0)),
-        MarketItem("پوند انگلیس (GBP)", toman(fxPrice("gbp", ratioGbp, 50.0)), chg("gbp", null), "fx", "پاوەند (GBP)", "Pound (GBP)", fxPrice("gbp", ratioGbp, 50.0)),
-        MarketItem("درهم امارات (AED)", toman(fxPrice("aed", ratioAed, 10.0)), chg("aed", null), "fx", "درهەم (AED)", "Dirham (AED)", fxPrice("aed", ratioAed, 10.0)),
-        MarketItem("لیر ترکیه (TRY)", toman(fxPrice("tryP", ratioTry, 5.0)), chg("tryP", null), "fx", "لیرەی تورکیا (TRY)", "Turkish lira (TRY)", fxPrice("tryP", ratioTry, 5.0)),
-        MarketItem("دلار کانادا (CAD)", toman(fxPrice("cad", ratioCad, 50.0)), chg("cad", null), "fx", "دۆلاری کەنەدا (CAD)", "Canadian dollar (CAD)", fxPrice("cad", ratioCad, 50.0))
+        MarketItem("دلار آمریکا (بازار آزاد)", toman(usdPrice), chg("usd", usdtChg), "fx", "دۆلاری ئەمریکا", "US dollar (free market)", usdPrice, "usd"),
+        MarketItem("یورو اروپا (EUR)", toman(eurP), chg("eur", null), "fx", "یۆرۆ (EUR)", "Euro (EUR)", eurP, "eur"),
+        MarketItem("پوند انگلیس (GBP)", toman(gbpP), chg("gbp", null), "fx", "پاوەند (GBP)", "Pound (GBP)", gbpP, "gbp"),
+        MarketItem("درهم امارات (AED)", toman(aedP), chg("aed", null), "fx", "درهەم (AED)", "Dirham (AED)", aedP, "aed"),
+        MarketItem("لیر ترکیه (TRY)", toman(tryPr), chg("tryP", null), "fx", "لیرەی تورکیا (TRY)", "Turkish lira (TRY)", tryPr, "tryP"),
+        MarketItem("دلار کانادا (CAD)", toman(cadP), chg("cad", null), "fx", "دۆلاری کەنەدا (CAD)", "Canadian dollar (CAD)", cadP, "cad")
     )
     return MarketResult(items, srcFa, srcKu, srcEn, live)
 }
 
-/** Back-compat wrapper. Blocking — call from Dispatchers.IO. */
 fun fetchMarket(): List<MarketItem> = fetchMarketFull().items
 
-/** Remote daily_fal.json refresh (web fal-bank.js syncRemoteDailyFal). */
 fun fetchDailyFalOnline(): String? {
     for (url in listOf(
         "https://cdn.jsdelivr.net/gh/Siavicii/SmartCalender-Android@main/daily_fal.json",
@@ -453,35 +516,22 @@ fun fetchDailyFalOnline(): String? {
     return null
 }
 
-// ---------------------------------------------------------------------------
-// Holidays
-// ---------------------------------------------------------------------------
-
-/**
- * Raw holidays.json from the SmartCalender-Android repo via jsDelivr CDN.
- * Returns null on network failure or if the payload is not valid JSON.
- * Blocking — call from Dispatchers.IO.
- */
 fun fetchHolidaysOnline(): String? {
-    val body = NativeNet.get(
-        "https://cdn.jsdelivr.net/gh/Siavicii/SmartCalender-Android@main/holidays.json"
-    ) ?: return null
-    val trimmed = body.trim()
-    if (trimmed.isEmpty()) return null
-    return try {
-        // Validate shape before handing it to callers; accept object or array.
-        if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONObject(trimmed)
-        body
-    } catch (e: Exception) {
-        null
+    for (url in listOf(
+        "https://cdn.jsdelivr.net/gh/Siavicii/SmartCalender-Android@main/holidays.json",
+        "https://raw.githubusercontent.com/Siavicii/SmartCalender-Android/main/holidays.json"
+    )) {
+        val body = NativeNet.get(url) ?: continue
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) continue
+        try {
+            if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONObject(trimmed)
+            return body
+        } catch (_: Exception) {}
     }
+    return null
 }
 
-// ---------------------------------------------------------------------------
-// Persian labels
-// ---------------------------------------------------------------------------
-
-/** Persian label for an Open-Meteo / WMO weather code. */
 fun weatherLabelFa(code: Int): String = when (code) {
     0 -> "آفتابی"
     1 -> "عمدتاً صاف"
@@ -507,7 +557,6 @@ fun weatherLabelFa(code: Int): String = when (code) {
     else -> "نامشخص"
 }
 
-/** Persian label for a US AQI value. */
 fun aqiLabelFa(aqi: Int): String = when {
     aqi < 0 -> "نامشخص"
     aqi <= 50 -> "خوب"
@@ -518,12 +567,7 @@ fun aqiLabelFa(aqi: Int): String = when {
     else -> "خطرناک"
 }
 
-// ---------------------------------------------------------------------------
-// Private formatting helpers
-// ---------------------------------------------------------------------------
-
-/** "1234567.89" -> "1,234,568" (decimals = 0) or "1,234,567.89" (decimals = 2). */
-private fun formatGrouped(value: Double, decimals: Int = 0): String {
+fun formatGrouped(value: Double, decimals: Int = 0): String {
     if (value.isNaN() || value.isInfinite()) return "—"
     return if (decimals <= 0) {
         String.format(Locale.US, "%,d", value.roundToLong())
@@ -532,24 +576,41 @@ private fun formatGrouped(value: Double, decimals: Int = 0): String {
     }
 }
 
-/** Signed percent change, e.g. "+1.23%" / "-0.45%"; empty when unknown. */
 private fun formatChange(change: Double): String {
     if (change.isNaN() || change.isInfinite()) return ""
     return String.format(Locale.US, "%+.2f%%", change)
 }
 
-
 fun weatherLabel(code: Int, lang: String): String = when (lang) {
-    "en" -> when (code) { 0 -> "Sunny"; 1 -> "Mostly clear"; 2 -> "Partly cloudy"; 3 -> "Cloudy"; 45, 48 -> "Fog";
-        51, 53, 55 -> "Drizzle"; 61 -> "Light rain"; 63 -> "Rain"; 65 -> "Heavy rain"; 71 -> "Light snow"; 73 -> "Snow";
-        75 -> "Heavy snow"; 80, 81, 82 -> "Showers"; 95, 96, 99 -> "Thunderstorm"; else -> "Unknown" }
-    "ku" -> when (code) { 0 -> "هەتاوی"; 1 -> "زۆربەی ڕوون"; 2 -> "کەمێک هەور"; 3 -> "هەور"; 45, 48 -> "تەم";
-        51, 53, 55 -> "نمەباران"; 61 -> "بارانی سووک"; 63 -> "باران"; 65 -> "بارانی قورس"; 71 -> "بەفری سووک"; 73 -> "بەفر";
-        75 -> "بەفری قورس"; 80, 81, 82 -> "ڕەشەبا"; 95, 96, 99 -> "هەورەبرووسکە"; else -> "نەناسراو" }
+    "en" -> when (code) {
+        0 -> "Sunny"; 1 -> "Mostly clear"; 2 -> "Partly cloudy"; 3 -> "Cloudy"; 45, 48 -> "Fog"
+        51, 53, 55 -> "Drizzle"; 61 -> "Light rain"; 63 -> "Rain"; 65 -> "Heavy rain"; 71 -> "Light snow"; 73 -> "Snow"
+        75 -> "Heavy snow"; 80, 81, 82 -> "Showers"; 95, 96, 99 -> "Thunderstorm"; else -> "Unknown"
+    }
+    "ku" -> when (code) {
+        0 -> "هەتاوی"; 1 -> "زۆربەی ڕوون"; 2 -> "کەمێک هەور"; 3 -> "هەور"; 45, 48 -> "تەم"
+        51, 53, 55 -> "نمەباران"; 61 -> "بارانی سووک"; 63 -> "باران"; 65 -> "بارانی قورس"; 71 -> "بەفری سووک"; 73 -> "بەفر"
+        75 -> "بەفری قورس"; 80, 81, 82 -> "ڕەشەبا"; 95, 96, 99 -> "هەورەبرووسکە"; else -> "نەناسراو"
+    }
     else -> weatherLabelFa(code)
 }
+
 fun aqiLabel(aqi: Int, lang: String): String = when (lang) {
-    "en" -> when { aqi < 0 -> "Unknown"; aqi <= 50 -> "Good"; aqi <= 100 -> "Moderate"; aqi <= 150 -> "Unhealthy for sensitive groups"; aqi <= 200 -> "Unhealthy"; aqi <= 300 -> "Very unhealthy"; else -> "Hazardous" }
-    "ku" -> when { aqi < 0 -> "نەناسراو"; aqi <= 50 -> "باش"; aqi <= 100 -> "مامناوەند"; aqi <= 150 -> "خراپ بۆ گرووپە هەستیارەکان"; aqi <= 200 -> "خراپ"; aqi <= 300 -> "زۆر خراپ"; else -> "مەترسیدار" }
+    "en" -> when { aqi < 0 -> "Unknown"; aqi <= 50 -> "Good"; aqi <= 100 -> "Moderate"; aqi <= 150 -> "Sensitive groups"; aqi <= 200 -> "Unhealthy"; aqi <= 300 -> "Very unhealthy"; else -> "Hazardous" }
+    "ku" -> when { aqi < 0 -> "نەناسراو"; aqi <= 50 -> "باش"; aqi <= 100 -> "مامناوەند"; aqi <= 150 -> "هەستیار"; aqi <= 200 -> "خراپ"; aqi <= 300 -> "زۆر خراپ"; else -> "مەترسیدار" }
     else -> aqiLabelFa(aqi)
+}
+
+fun weatherEmoji(code: Int, isDay: Boolean = true): String = when {
+    code == 0 -> if (isDay) "☀️" else "🌙"
+    code == 1 -> if (isDay) "🌤️" else "🌙"
+    code == 2 -> "⛅"
+    code == 3 -> "☁️"
+    code in 45..48 -> "🌫️"
+    code in 51..67 -> "🌧️"
+    code in 71..77 -> "❄️"
+    code in 80..82 -> "🌦️"
+    code in 85..86 -> "🌨️"
+    code >= 95 -> "⛈️"
+    else -> "⛅"
 }

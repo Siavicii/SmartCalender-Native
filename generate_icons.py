@@ -1,17 +1,66 @@
-import os, re, urllib.request
+import base64
+import os
+import re
+import shutil
+import urllib.request
 from PIL import Image, ImageDraw, ImageFont
 
-manifest_path = "app/src/main/AndroidManifest.xml"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# 1. First unpack native TTF fonts from fonts.b64 into res/font (100% offline-safe!)
+def install_native_fonts():
+    src = os.path.join(HERE, "fonts.b64")
+    dst = os.path.join(HERE, "app/src/main/res/font")
+    os.makedirs(dst, exist_ok=True)
+    if not os.path.exists(src):
+        print("fonts.b64 missing")
+        return
+    name, buf = None, []
+
+    def flush():
+        if name and buf:
+            out_path = os.path.join(dst, name)
+            with open(out_path, "wb") as out_f:
+                out_f.write(base64.b64decode("".join(buf)))
+            print("Installed native font:", name)
+
+    with open(src, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if line.startswith("=== "):
+                flush()
+                name, buf = line[4:], []
+            elif line:
+                buf.append(line)
+    flush()
+
+install_native_fonts()
+
+# 2. Remove any legacy WebView .woff2 fonts from assets/www/fonts so APK stays ultra-slim
+legacy_woff_dir = os.path.join(HERE, "app/src/main/assets/www/fonts")
+if os.path.exists(legacy_woff_dir):
+    shutil.rmtree(legacy_woff_dir, ignore_errors=True)
+    print("Removed unused WebView WOFF2 directory:", legacy_woff_dir)
+
+# Sync root holidays.json & daily_fal.json into app/src/main/assets/www/ so single source of truth is bundled
+assets_www = os.path.join(HERE, "app/src/main/assets/www")
+os.makedirs(assets_www, exist_ok=True)
+for json_name in ("holidays.json", "daily_fal.json"):
+    root_json = os.path.join(HERE, json_name)
+    if os.path.exists(root_json):
+        shutil.copy2(root_json, os.path.join(assets_www, json_name))
+
+# 3. Generate razor-sharp WebP dynamic day launcher icons
+manifest_path = os.path.join(HERE, "app/src/main/AndroidManifest.xml")
 with open(manifest_path, "r", encoding="utf-8") as f:
     manifest_xml = f.read()
 
 mipmap_refs = sorted(set(re.findall(r"@mipmap/([a-zA-Z0-9_]+)", manifest_xml)))
-res_light_dir = "app/src/main/res/mipmap-xxhdpi"
-res_night_dir = "app/src/main/res/mipmap-night-xxhdpi"
+res_light_dir = os.path.join(HERE, "app/src/main/res/mipmap-xxhdpi")
+res_night_dir = os.path.join(HERE, "app/src/main/res/mipmap-night-xxhdpi")
 os.makedirs(res_light_dir, exist_ok=True)
 os.makedirs(res_night_dir, exist_ok=True)
 
-# Clean up any legacy month-day icons if present from older builds
 valid_files = {f"{ref}.webp" for ref in mipmap_refs}
 for d_path in (res_light_dir, res_night_dir):
     for fn in os.listdir(d_path):
@@ -24,11 +73,6 @@ for d_path in (res_light_dir, res_night_dir):
 def to_fa_digits(n):
     return str(n).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
 
-def _download_bytes(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "SmartCal-IconGen/82.1"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
-
 def _test_pillow_font(path):
     try:
         ImageFont.truetype(path, 48)
@@ -36,50 +80,38 @@ def _test_pillow_font(path):
     except Exception:
         return False
 
-def ensure_iransans_regular_font():
-    local_ttf = "IRANSans-Regular-Icon.ttf"
+def ensure_icon_font():
+    local_ttf = os.path.join(HERE, "IRANSans-Regular-Icon.ttf")
     if os.path.exists(local_ttf) and os.path.getsize(local_ttf) > 10000 and _test_pillow_font(local_ttf):
         return local_ttf
 
-    iransans_urls = [
+    for url in (
         "https://raw.githubusercontent.com/mhmmdq/IRANSans-Font/master/IRANSansWeb(FaNum).ttf",
-        "https://raw.githubusercontent.com/mhmmdq/IRANSans-Font/master/IRANSansWeb.ttf",
-        "https://raw.githubusercontent.com/Aryan1379/IranSans-Font/master/IRANSans(FaNum).ttf",
-        "https://raw.githubusercontent.com/Aryan1379/IranSans-Font/master/IRANSans.ttf",
-        "https://raw.githubusercontent.com/mortezamasoumi/iran-sans-font/master/IRANSansMobile.ttf",
-        "https://raw.githubusercontent.com/saeed-b/iran-sans/master/fonts/ttf/IRANSansWeb.ttf",
         "https://raw.githubusercontent.com/rastikerdar/vazirmatn/master/fonts/ttf/Vazirmatn-Regular.ttf",
-    ]
-
-    for url in iransans_urls:
+    ):
         try:
-            data = _download_bytes(url)
+            req = urllib.request.Request(url, headers={"User-Agent": "SmartCal-Native-IconGen/2.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = resp.read()
             if len(data) > 10000:
                 with open(local_ttf, "wb") as out_f:
                     out_f.write(data)
                 if _test_pillow_font(local_ttf):
-                    print("Loaded IRANSans Regular font from:", url)
                     return local_ttf
         except Exception:
             continue
-
     return None
 
-regular_font_path = ensure_iransans_regular_font()
-
-font_regular_candidates = [
-    regular_font_path,
-    "IRANSans-Regular.ttf",
-    "IRANSansWeb.ttf",
-    "Vazirmatn-Regular.ttf",
+font_candidates = [
+    ensure_icon_font(),
+    os.path.join(HERE, "app/src/main/res/font/vazirmatn_regular.ttf"),
+    os.path.join(HERE, "app/src/main/res/font/shabnam_regular.ttf"),
     "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ]
+f_reg = next((p for p in font_candidates if p and os.path.exists(p) and _test_pillow_font(p)), None)
+print(f"Using icon font: {f_reg}")
 
-f_reg = next((p for p in font_regular_candidates if p and os.path.exists(p)), None)
-print(f"Using clean non-bold icon font: {f_reg}")
-
-# Supersampled 2x canvas (384 -> 144) for razor-sharp typography
 SCALE = 2
 font_num_1d = ImageFont.truetype(f_reg, 126 * SCALE)
 font_num_2d = ImageFont.truetype(f_reg, 108 * SCALE)
@@ -106,12 +138,10 @@ def make_day_icon(day_str, out_path, dark_mode=False, is_rtl=True):
     final_img = img.resize((144, 144), Image.Resampling.LANCZOS)
     final_img.save(out_path, format="WEBP", quality=88, method=6)
 
-def make_timeless_launcher_icon(out_path, dark_mode=False):
+def make_timeless_launcher_icon(out_path):
     S = 192
-    bg_col = (31, 43, 59, 255)
-    img = Image.new("RGBA", (S, S), bg_col)
+    img = Image.new("RGBA", (S, S), (31, 43, 59, 255))
     draw = ImageDraw.Draw(img)
-
     white = (255, 255, 255, 255)
     coral = (248, 113, 113, 255)
     blue = (96, 165, 250, 255)
@@ -120,7 +150,6 @@ def make_timeless_launcher_icon(out_path, dark_mode=False):
     draw.line([(34, 74), (158, 74)], fill=white, width=8)
     draw.rounded_rectangle([60, 28, 70, 56], radius=5, fill=white)
     draw.rounded_rectangle([122, 28, 132, 56], radius=5, fill=white)
-
     draw.rounded_rectangle([62, 92, 102, 132], radius=7, outline=coral, width=9)
     draw.rounded_rectangle([90, 104, 130, 144], radius=7, outline=blue, width=9)
     draw.line([(90, 92), (102, 92)], fill=coral, width=9)
@@ -131,7 +160,6 @@ def make_timeless_launcher_icon(out_path, dark_mode=False):
 for ref in mipmap_refs:
     light_p = os.path.join(res_light_dir, f"{ref}.webp")
     night_p = os.path.join(res_night_dir, f"{ref}.webp")
-
     m_fa_day = re.match(r"^ic_d(\d\d)$", ref)
     m_en_day = re.match(r"^ic_gd(\d\d)$", ref)
 
@@ -144,119 +172,7 @@ for ref in mipmap_refs:
         make_day_icon(str(d_idx), light_p, dark_mode=False, is_rtl=False)
         make_day_icon(str(d_idx), night_p, dark_mode=True, is_rtl=False)
     else:
-        make_timeless_launcher_icon(light_p, dark_mode=False)
-        make_timeless_launcher_icon(night_p, dark_mode=True)
+        make_timeless_launcher_icon(light_p)
+        make_timeless_launcher_icon(night_p)
 
-print(f"Generated {len(mipmap_refs) * 2} slim WebP launcher icons ({len(mipmap_refs)} refs).")
-
-
-# ====== BUNDLE COMPACT WOFF2 FONTS MATCHING app.css INTO assets/www/fonts/ ======
-def bundle_local_web_fonts():
-    fonts_dir = "app/src/main/assets/www/fonts"
-    os.makedirs(fonts_dir, exist_ok=True)
-    font_specs = {
-        "Vazirmatn-Regular.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/vazirmatn@5/files/vazirmatn-arabic-400-normal.woff2",
-            "https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/webfonts/Vazirmatn-Regular.woff2",
-        ],
-        "Vazirmatn-Bold.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/vazirmatn@5/files/vazirmatn-arabic-700-normal.woff2",
-            "https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/webfonts/Vazirmatn-Bold.woff2",
-        ],
-        "Shabnam-Regular.woff2": [
-            "https://cdn.jsdelivr.net/gh/rastikerdar/shabnam-font@v5.0.1/dist/Shabnam.woff2",
-        ],
-        "Shabnam-Bold.woff2": [
-            "https://cdn.jsdelivr.net/gh/rastikerdar/shabnam-font@v5.0.1/dist/Shabnam-Bold.woff2",
-        ],
-        "IBMPlexSansArabic-Regular.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans-arabic@5/files/ibm-plex-sans-arabic-arabic-400-normal.woff2",
-        ],
-        "IBMPlexSansArabic-Bold.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans-arabic@5/files/ibm-plex-sans-arabic-arabic-700-normal.woff2",
-        ],
-        "Sahel-Regular.woff2": [
-            "https://cdn.jsdelivr.net/gh/rastikerdar/sahel-font@v3.4.0/dist/Sahel.woff2",
-        ],
-        "Sahel-Bold.woff2": [
-            "https://cdn.jsdelivr.net/gh/rastikerdar/sahel-font@v3.4.0/dist/Sahel-Bold.woff2",
-        ],
-        "Inter-Regular.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/inter@5/files/inter-latin-400-normal.woff2",
-        ],
-        "Inter-Bold.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/inter@5/files/inter-latin-700-normal.woff2",
-        ],
-        "NotoSansArabic-Regular.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-arabic@5/files/noto-sans-arabic-arabic-400-normal.woff2",
-        ],
-        "NotoSansArabic-Bold.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-arabic@5/files/noto-sans-arabic-arabic-700-normal.woff2",
-        ],
-        "NotoNaskhArabic-Regular.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/noto-naskh-arabic@5/files/noto-naskh-arabic-arabic-400-normal.woff2",
-        ],
-        "NotoNaskhArabic-Bold.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/noto-naskh-arabic@5/files/noto-naskh-arabic-arabic-700-normal.woff2",
-        ],
-        "Cairo-Regular.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/cairo@5/files/cairo-arabic-400-normal.woff2",
-        ],
-        "Cairo-Bold.woff2": [
-            "https://cdn.jsdelivr.net/npm/@fontsource/cairo@5/files/cairo-arabic-700-normal.woff2",
-        ],
-    }
-
-    # Remove any legacy unused .ttf or deprecated font files
-    expected = set(font_specs.keys())
-    for existing in os.listdir(fonts_dir):
-        if existing not in expected:
-            try:
-                os.remove(os.path.join(fonts_dir, existing))
-            except OSError:
-                pass
-
-    ok_count = 0
-    for fname, urls in font_specs.items():
-        out_p = os.path.join(fonts_dir, fname)
-        if os.path.exists(out_p) and os.path.getsize(out_p) > 4000:
-            ok_count += 1
-            continue
-        for u in urls:
-            try:
-                data = _download_bytes(u, timeout=20)
-                if len(data) > 4000:
-                    with open(out_p, "wb") as f:
-                        f.write(data)
-                    ok_count += 1
-                    print(f"Bundled local WOFF2 font: {fname} ({len(data)} bytes)")
-                    break
-            except Exception:
-                continue
-    print(f"Local offline WOFF2 web fonts bundled: {ok_count}/{len(font_specs)}")
-
-bundle_local_web_fonts()
-
-
-# --- Native fonts: decode fonts.b64 (Vazirmatn/Shabnam TTF, same as web) into res/font ---
-def _install_native_fonts():
-    import base64 as _b64
-    here = os.path.dirname(os.path.abspath(__file__))
-    src = os.path.join(here, "fonts.b64")
-    dst = os.path.join(here, "app/src/main/res/font")
-    os.makedirs(dst, exist_ok=True)
-    if not os.path.exists(src):
-        print("fonts.b64 missing"); return
-    name, buf = None, []
-    def flush():
-        if name and buf:
-            open(os.path.join(dst, name), "wb").write(_b64.b64decode("".join(buf)))
-            print("font installed", name)
-    for line in open(src):
-        line = line.strip()
-        if line.startswith("=== "):
-            flush(); name, buf = line[4:], []
-        elif line:
-            buf.append(line)
-    flush()
-_install_native_fonts()
+print(f"Generated {len(mipmap_refs) * 2} slim WebP launcher icons.")
