@@ -1,5 +1,7 @@
 package com.smartcal.app
 
+import android.util.Log
+
 import android.Manifest
 import android.app.Application
 import android.app.NotificationChannel
@@ -128,9 +130,12 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         private set
 
     // --- Privacy PIN Lock ---
-    var privacyPin by mutableStateOf(np.getString("privacy_pin", "") ?: "")
+    // Only a salted PBKDF2 hash is kept (see PrivacyPin); a legacy plaintext
+    // value from <= v2.0.0 is migrated to a hash on first successful unlock.
+    private var privacyPinHash: String = np.getString("privacy_pin", "") ?: ""
+    var hasPrivacyPin by mutableStateOf(privacyPinHash.isNotEmpty())
         private set
-    var isPinUnlocked by mutableStateOf(privacyPin.isEmpty())
+    var isPinUnlocked by mutableStateOf(privacyPinHash.isEmpty())
         private set
 
     // --- Calendar Navigation State ---
@@ -304,12 +309,16 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         try {
             val code = if (heavy) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.CLOCK_TICK
             view.performHapticFeedback(code)
-        } catch (_: Exception) {}
+        } catch (e: Exception) { Log.w("SmartCal", "SmartCalViewModel.kt operation failed", e) }
     }
 
     // --- Privacy PIN ---
     fun unlockWithPin(candidate: String): Boolean {
-        if (privacyPin.isEmpty() || candidate == privacyPin) {
+        if (PrivacyPin.verify(candidate, privacyPinHash)) {
+            if (privacyPinHash.isNotEmpty() && !PrivacyPin.isHashed(privacyPinHash)) {
+                privacyPinHash = PrivacyPin.hash(candidate)
+                np.edit().putString("privacy_pin", privacyPinHash).apply()
+            }
             isPinUnlocked = true
             return true
         }
@@ -318,9 +327,15 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
 
     fun updatePrivacyPin(newPin: String) {
         val clean = newPin.filter { it.isDigit() }.take(4)
-        privacyPin = clean
+        privacyPinHash = if (clean.length == 4) PrivacyPin.hash(clean) else ""
+        hasPrivacyPin = privacyPinHash.isNotEmpty()
         isPinUnlocked = true
-        np.edit().putString("privacy_pin", clean).apply()
+        np.edit().putString("privacy_pin", privacyPinHash).apply()
+    }
+
+    /** Re-lock when the app leaves the foreground (called from onStop). */
+    fun lockPin() {
+        if (hasPrivacyPin) isPinUnlocked = false
     }
 
     // --- Style & Preferences Mutations ---
@@ -343,7 +358,11 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateUiStyle(style: String) {
+        // Explicit manual choice wins over the automatic festive theme
+        // (web v84.19 parity); other design controls must not touch it.
         uiStyle = style
+        autoFestive = false
+        np.edit().putBoolean("auto_festive", false).apply()
         persistCorePrefs(deferIcon = true)
     }
 
@@ -463,6 +482,8 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
             .putString("font", fontName)
             .putInt("accent", accent)
             .putString("cal_type", calType)
+            .putInt("first_day", firstDay)
+            .putString("weekends_csv", weekends.sorted().joinToString(","))
             .apply()
         prefs.edit().putInt("font_scale", fontPct).apply()
         syncWidgetsAndIcon(deferIcon = deferIcon)
@@ -474,8 +495,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         if (hasSavedBirth && todayJalali.month == birthMonth && todayJalali.day == birthDay) return "birthday"
         if (todayJalali.month == 1 && todayJalali.day in 1..13) return "nowruz"
         if ((todayJalali.month == 9 && todayJalali.day == 30) || (todayJalali.month == 10 && todayJalali.day == 1)) return "yalda"
-        if (todayGregorian.month == 12 && todayGregorian.day in 24..31) return "christmas"
-        if (todayGregorian.month == 1 && todayGregorian.day == 1) return "christmas"
+        if (NativeCalendarLogic.isChristmasWindow(todayGregorian.month, todayGregorian.day)) return "christmas"
         return uiStyle
     }
 
@@ -974,13 +994,13 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build()
             nm.notify(8801, n)
-        } catch (_: Exception) {}
+        } catch (e: Exception) { Log.w("SmartCal", "SmartCalViewModel.kt operation failed", e) }
     }
 
     // --- Backup, Restore & Reset ---
     fun exportFullBackupJson(): String {
         val root = JSONObject()
-        root.put("version", "2.0.0")
+        root.put("version", BuildConfig.VERSION_NAME)
         root.put("lang", lang)
         root.put("themeMode", themeMode)
         root.put("uiStyle", uiStyle)
@@ -989,6 +1009,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         root.put("fontPct", fontPct)
         root.put("calType", calType)
         root.put("firstDay", firstDay)
+        root.put("weekends", JSONArray().apply { weekends.sorted().forEach { put(it) } })
         root.put("city", city)
         root.put("lat", lat)
         root.put("lon", lon)
@@ -1006,46 +1027,155 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         return root.toString(2)
     }
 
-    fun importFullBackupJson(rawJson: String): Boolean {
+    private data class ParsedBackup(
+        val lang: String?, val themeMode: String?, val uiStyle: String?,
+        val fontName: String?, val accent: Int?, val fontPct: Int?,
+        val calType: String?, val firstDay: Int?, val weekends: Set<Int>?,
+        val city: String?, val lat: Double?, val lon: Double?,
+        val birth: Triple<Int, Int, Int>?,
+        val arrays: Map<String, JSONArray>
+    )
+
+    /** Validate everything before touching any state; null = reject whole import. */
+    private fun validateBackup(root: JSONObject): ParsedBackup? {
+        fun optEnum(key: String, allowed: List<String>): String? {
+            if (!root.has(key) || root.isNull(key)) return null
+            val v = root.opt(key) as? String ?: throw IllegalArgumentException(key)
+            if (v !in allowed) throw IllegalArgumentException(key)
+            return v
+        }
+        fun optInt(key: String, range: IntRange): Int? {
+            if (!root.has(key) || root.isNull(key)) return null
+            val v = root.opt(key) as? Number ?: throw IllegalArgumentException(key)
+            val i = v.toInt()
+            if (v.toDouble() != i.toDouble() || i !in range) throw IllegalArgumentException(key)
+            return i
+        }
+        fun optDouble(key: String, range: ClosedFloatingPointRange<Double>): Double? {
+            if (!root.has(key) || root.isNull(key)) return null
+            val v = (root.opt(key) as? Number)?.toDouble() ?: throw IllegalArgumentException(key)
+            if (!v.isFinite() || v !in range) throw IllegalArgumentException(key)
+            return v
+        }
         return try {
-            val root = JSONObject(rawJson.trim())
-            root.optString("lang").takeIf { it in listOf("fa", "ku", "en") }?.let { lang = it }
-            root.optString("themeMode").takeIf { it in listOf("auto", "light", "dark") }?.let { themeMode = it }
-            root.optString("uiStyle").takeIf { it.isNotBlank() }?.let { uiStyle = it }
-            root.optString("fontName").takeIf { it.isNotBlank() }?.let { fontName = it }
-            if (root.has("accent")) accent = root.optInt("accent", 0).coerceIn(0, 5)
-            if (root.has("fontPct")) fontPct = NativeCalendarLogic.clampFontScalePct(root.optInt("fontPct", 100))
-            root.optString("calType").takeIf { it in listOf("jalali", "kurdish", "gregorian") }?.let { setCalTypeInternal(it) }
-            if (root.has("birthYear")) {
-                saveBirthDate(root.optInt("birthDay", 1), root.optInt("birthMonth", 1), root.optInt("birthYear", 1375))
+            val cityRaw = if (root.has("city") && !root.isNull("city")) {
+                val c = root.opt("city") as? String ?: throw IllegalArgumentException("city")
+                val clean = c.trim()
+                if (clean.isEmpty() || clean.length > 80 || clean.any { it == '<' || it == '>' }) {
+                    throw IllegalArgumentException("city")
+                }
+                clean
+            } else null
+            val weekendsParsed = if (root.has("weekends") && !root.isNull("weekends")) {
+                val arr = root.opt("weekends") as? JSONArray ?: throw IllegalArgumentException("weekends")
+                val set = buildSet {
+                    for (i in 0 until arr.length()) {
+                        val d = (arr.opt(i) as? Number)?.toInt() ?: throw IllegalArgumentException("weekends")
+                        if (d !in 0..6) throw IllegalArgumentException("weekends")
+                        add(d)
+                    }
+                }
+                if (set.isEmpty()) throw IllegalArgumentException("weekends")
+                set
+            } else null
+            val birth = if (root.has("birthYear")) {
+                val by = optInt("birthYear", 1300..todayJalali.year) ?: throw IllegalArgumentException("birthYear")
+                val bm = optInt("birthMonth", 1..12) ?: 1
+                val bd = optInt("birthDay", 1..31) ?: 1
+                if (bd > JalaliHelper.jalaliMonthLength(by, bm)) throw IllegalArgumentException("birthDay")
+                Triple(bd, bm, by)
+            } else null
+            val arrays = HashMap<String, JSONArray>()
+            for (key in listOf("notes", "portfolio", "priceAlerts", "countdowns", "recurring", "habits")) {
+                if (root.has(key) && !root.isNull(key)) {
+                    val arr = root.opt(key) as? JSONArray ?: throw IllegalArgumentException(key)
+                    for (i in 0 until arr.length()) {
+                        if (arr.opt(i) !is JSONObject) throw IllegalArgumentException(key)
+                    }
+                    arrays[key] = arr
+                }
             }
-            root.optJSONArray("notes")?.let { arr ->
-                notes = NotesStore.parseJson(arr.toString())
-                NotesStore.save(appCtx, notes)
-            }
-            root.optJSONArray("portfolio")?.let { arr ->
-                np.edit().putString("portfolio_json", arr.toString()).apply()
-                portfolio = loadPortfolioFromPrefs()
-            }
-            root.optJSONArray("priceAlerts")?.let { arr ->
-                np.edit().putString("price_alerts_json", arr.toString()).apply()
-                priceAlerts = loadPriceAlertsFromPrefs()
-            }
-            root.optJSONArray("countdowns")?.let { arr ->
-                np.edit().putString("countdowns_json", arr.toString()).apply()
-                customCountdowns = loadCountdownsFromPrefs()
-            }
-            root.optJSONArray("recurring")?.let { arr ->
-                np.edit().putString("recurring_json", arr.toString()).apply()
-                recurringItems = loadRecurringFromPrefs()
-            }
-            root.optJSONArray("habits")?.let { arr ->
-                np.edit().putString("habits_json", arr.toString()).apply()
-                habits = loadHabitsFromPrefs()
-            }
-            persistCorePrefs(deferIcon = false)
+            ParsedBackup(
+                lang = optEnum("lang", listOf("fa", "ku", "en")),
+                themeMode = optEnum("themeMode", listOf("auto", "light", "dark")),
+                uiStyle = optEnum("uiStyle", webUiStyleIds),
+                fontName = optEnum(
+                    "fontName",
+                    listOf("vazirmatn", "iransans", "estedad", "sahel", "notosans", "notonaskh", "dastkhat")
+                ),
+                accent = optInt("accent", 0..5),
+                fontPct = optInt("fontPct", 50..200),
+                calType = optEnum("calType", listOf("jalali", "kurdish", "gregorian")),
+                firstDay = optInt("firstDay", 0..6),
+                weekends = weekendsParsed,
+                city = cityRaw,
+                lat = optDouble("lat", -90.0..90.0),
+                lon = optDouble("lon", -180.0..180.0),
+                birth = birth,
+                arrays = arrays
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun applyParsedBackup(b: ParsedBackup) {
+        b.lang?.let { lang = it }
+        b.themeMode?.let { themeMode = it }
+        b.uiStyle?.let { uiStyle = it }
+        b.fontName?.let { fontName = it }
+        b.accent?.let { accent = it }
+        b.fontPct?.let { fontPct = NativeCalendarLogic.clampFontScalePct(it) }
+        b.calType?.let { setCalTypeInternal(it) }
+        b.firstDay?.let { firstDay = it }
+        b.weekends?.let { weekends = it }
+        if (b.city != null || b.lat != null || b.lon != null) {
+            city = b.city ?: city
+            lat = b.lat ?: lat
+            lon = b.lon ?: lon
+            np.edit().putString("city", city).putFloat("lat", lat.toFloat())
+                .putFloat("lon", lon.toFloat()).apply()
+        }
+        b.birth?.let { (d, m, y) -> saveBirthDate(d, m, y) }
+        b.arrays["notes"]?.let { arr ->
+            notes = NotesStore.parseJson(arr.toString())
+            NotesStore.save(appCtx, notes)
+        }
+        val editor = np.edit()
+        b.arrays["portfolio"]?.let { editor.putString("portfolio_json", it.toString()) }
+        b.arrays["priceAlerts"]?.let { editor.putString("price_alerts_json", it.toString()) }
+        b.arrays["countdowns"]?.let { editor.putString("countdowns_json", it.toString()) }
+        b.arrays["recurring"]?.let { editor.putString("recurring_json", it.toString()) }
+        b.arrays["habits"]?.let { editor.putString("habits_json", it.toString()) }
+        editor.apply()
+        if (b.arrays.containsKey("portfolio")) portfolio = loadPortfolioFromPrefs()
+        if (b.arrays.containsKey("priceAlerts")) priceAlerts = loadPriceAlertsFromPrefs()
+        if (b.arrays.containsKey("countdowns")) customCountdowns = loadCountdownsFromPrefs()
+        if (b.arrays.containsKey("recurring")) recurringItems = loadRecurringFromPrefs()
+        if (b.arrays.containsKey("habits")) habits = loadHabitsFromPrefs()
+        persistCorePrefs(deferIcon = false)
+    }
+
+    fun importFullBackupJson(rawJson: String): Boolean {
+        val root = try { JSONObject(rawJson.trim()) } catch (_: Exception) { return false }
+        val parsed = validateBackup(root) ?: return false
+        // Safety snapshot of current state before applying anything.
+        val snapshot = try { exportFullBackupJson() } catch (_: Exception) { null }
+        if (snapshot != null) {
+            np.edit().putString("backup_safety_snapshot", snapshot)
+                .putLong("backup_safety_snapshot_ms", System.currentTimeMillis()).apply()
+        }
+        return try {
+            applyParsedBackup(parsed)
+            refreshWeather()
             true
         } catch (_: Exception) {
+            // All-or-nothing: restore the snapshot on any mid-import failure.
+            if (snapshot != null) {
+                try {
+                    validateBackup(JSONObject(snapshot))?.let { applyParsedBackup(it) }
+                } catch (e: Exception) { Log.w("SmartCal", "SmartCalViewModel.kt operation failed", e) }
+            }
             false
         }
     }
@@ -1098,11 +1228,11 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.Default) {
             try {
                 IconUpdater.updatePreferencesAndIcon(appCtx, currentCal, currentLang, deferIconSwitch = deferIcon)
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "SmartCalViewModel.kt operation failed", e) }
 
             try {
                 SmartCalWidgetProvider.saveTheme(appCtx, currentStyle, currentThemeMode, accentHex, currentCal, currentLang)
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "SmartCalViewModel.kt operation failed", e) }
 
             if (holidaysReady) {
                 try {
@@ -1126,7 +1256,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
                                     val hasR = !hasH && evs.any { it.isRemote }
                                     if (hasH) holArr.put(k)
                                     if (hasR) remArr.put(k)
-                                    if (evs.isNotEmpty()) evArr.put(k)
+                                    if (evs.any { !it.isTraffic }) evArr.put(k)
                                     if ("${j.year}-${j.month}-${j.day}" in noteDaySet) noteArr.put(k)
                                 }
                             }
@@ -1143,7 +1273,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
                                     val hasR = !hasH && evs.any { it.isRemote }
                                     if (hasH) holArr.put(k)
                                     if (hasR) remArr.put(k)
-                                    if (evs.isNotEmpty()) evArr.put(k)
+                                    if (evs.any { !it.isTraffic }) evArr.put(k)
                                     if (k in noteDaySet) noteArr.put(k)
                                 }
                             }
@@ -1159,7 +1289,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
                         put("notes", noteArr)
                     }
                     SmartCalMonthWidgetProvider.saveCalendarSync(appCtx, syncObj.toString())
-                } catch (_: Exception) {}
+                } catch (e: Exception) { Log.w("SmartCal", "SmartCalViewModel.kt operation failed", e) }
             }
             syncMarketWidget()
         }
@@ -1187,7 +1317,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
                 put("firstTask", openToday.firstOrNull()?.title.orEmpty())
             }
             SmartCalMarketWidgetProvider.saveMarketData(appCtx, payload.toString())
-        } catch (_: Exception) {}
+        } catch (e: Exception) { Log.w("SmartCal", "SmartCalViewModel.kt operation failed", e) }
     }
 
     // --- Prefs Serialization Helpers ---
@@ -1345,7 +1475,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
                 if (parsed.isNotEmpty()) return parsed
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "SmartCalViewModel.kt operation failed", e) }
         }
 
         // Migrate legacy v1.3 single habit if present, plus seed default trilingual habits matching PWA/Android

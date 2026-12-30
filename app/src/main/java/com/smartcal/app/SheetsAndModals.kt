@@ -318,7 +318,7 @@ fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Un
         }
     }
 
-    var pinInput by rememberSaveable { mutableStateOf(vm.privacyPin) }
+    var pinInput by rememberSaveable { mutableStateOf("") } // never prefill the stored PIN
     var waqiInput by rememberSaveable { mutableStateOf(vm.waqiToken) }
     var importJsonTxt by rememberSaveable { mutableStateOf("") }
     var showImportBox by rememberSaveable { mutableStateOf(false) }

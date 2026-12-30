@@ -1,5 +1,7 @@
 package com.smartcal.app
 
+import android.util.Log
+
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -95,7 +97,7 @@ class SmartCalWidgetProvider : AppWidgetProvider() {
                 for (id in ids) {
                     updateSingleWidget(context, mgr, id)
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "SmartCalWidgetProvider.kt operation failed", e) }
             if (includeMonth) {
                 SmartCalMonthWidgetProvider.updateAllWidgets(context)
             }
