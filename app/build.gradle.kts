@@ -13,8 +13,8 @@ android {
         applicationId = "com.smartcal.app.nativeproto"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.0.0"
+        versionCode = 6
+        versionName = "2.0.1"
     }
 
     signingConfigs {
@@ -31,7 +31,7 @@ android {
 
     buildFeatures {
         viewBinding = false
-        buildConfig = false
+        buildConfig = true
         compose = true
     }
 
@@ -44,6 +44,14 @@ android {
                 !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
                 !System.getenv("KEY_ALIAS").isNullOrBlank() &&
                 !System.getenv("KEY_PASSWORD").isNullOrBlank()
+            if (!hasReleaseSigning) {
+                // Loud warning, not a silent fallback: without the release
+                // keystore/secrets this APK is DEBUG-signed and cannot update
+                // a properly signed install. Register KEYSTORE_BASE64,
+                // KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD in GitHub
+                // Actions secrets to ship a real release signature.
+                logger.warn("SmartCal: WARNING release signing secrets missing; APK will be DEBUG-signed")
+            }
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {

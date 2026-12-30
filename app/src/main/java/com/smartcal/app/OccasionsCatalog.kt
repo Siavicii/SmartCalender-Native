@@ -1,6 +1,7 @@
 package com.smartcal.app
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -11,7 +12,7 @@ import kotlin.math.*
 data class OccasionEntry(
     val title: String,
     val rawTitleFa: String,
-    val kind: Int, // 1 = official holiday, 2 = remote/online emergency, 0 = regular occasion
+    val kind: Int, // 1 = official holiday, 2 = remote/online emergency, 3 = traffic info-only, 0 = regular occasion
     val emergency: Boolean = false,
     val reason: String = "",
     val badge: String = "",
@@ -20,6 +21,7 @@ data class OccasionEntry(
 ) {
     val isHoliday: Boolean get() = kind == 1
     val isRemote: Boolean get() = kind == 2
+    val isTraffic: Boolean get() = kind == 3
 }
 
 data class PresetCity(val nameFa: String, val nameEn: String, val lat: Double, val lon: Double) {
@@ -1163,12 +1165,34 @@ data class RawEmergencyItem(
     val isHolidayFlag: Boolean,
     val source: String
 ) {
-    fun classify(lang: String): Triple<Boolean, Boolean, String> {
+    data class EmergencyClass(
+        val fullHol: Boolean,
+        val isNationwide: Boolean,
+        val badge: String,
+        val isTraffic: Boolean = false
+    )
+
+    fun classify(lang: String): EmergencyClass {
         val tNorm = title.replace('ي', 'ی').replace('ك', 'ک').replace('\u200c', ' ').replace(Regex("\\s+"), " ").trim()
         val cNorm = cities.map { OccasionsCatalog.normFaCity(it) }.filter { it.isNotEmpty() }
         val isNw = nationwide || scope == "nationwide" ||
             cNorm.any { it == "سراسری" || it == "کل کشور" || it == "سراسر کشور" || it == "ایران" || it.equals("all", true) } ||
             Regex("سراسری|کل کشور|سراسر کشور").containsMatchIn(tNorm)
+
+        // Odd-even traffic restriction is notification-only (web v84.18): never a
+        // calendar mark and never labelled non-in-person. A combined closure +
+        // odd-even title stays a closure, so closure/remote words veto traffic.
+        val trafficTitle = Regex("زوج\\s*(و|یا)?\\s*فرد|طرح ترافیک|محدودیت ترافیکی").containsMatchIn(tNorm)
+        val closureWords = Regex("تعطیل|غیر\\s*حضوری|مدارس|دانشگاه|دورکاری|مجازی").containsMatchIn(tNorm)
+        val isTraffic = (type == "traffic" || scope == "traffic" || trafficTitle) && !closureWords
+        if (isTraffic) {
+            val trafficBadge = when (lang) {
+                "ku" -> "🚗 سنوورداری هاتوچۆی تاک و جووت"
+                "en" -> "🚗 Odd-Even Traffic Restriction"
+                else -> "🚗 محدودیت ترافیکی زوج و فرد"
+            }
+            return EmergencyClass(fullHol = false, isNationwide = isNw, badge = trafficBadge, isTraffic = true)
+        }
 
         val hasOfficeClosure = tNorm.contains("تعطیل") &&
             Regex("سراسری|کل کشور|سراسر کشور|عمومی|ادارات|بانک|دستگاه|مراکز دولتی|دولتی|استان").containsMatchIn(tNorm)
@@ -1197,7 +1221,7 @@ data class RawEmergencyItem(
                 when (lang) { "ku" -> "قوتابخانەکان / ئۆنلاین"; "en" -> "Schools Online"; else -> "مدارس / غیرحضوری" }
             }
         }
-        return Triple(fullHol, isNw, badge)
+        return EmergencyClass(fullHol, isNw, badge)
     }
 }
 
@@ -1324,19 +1348,22 @@ class HolidayData(
 
         val byBucket = LinkedHashMap<String, OccasionEntry>()
         for (it in matched) {
-            val (fullHol, isNw, badge) = it.classify(lang)
+            val cls = it.classify(lang)
+            val fullHol = cls.fullHol
+            val isNw = cls.isNationwide
+            val badge = cls.badge
             val cityKey = if (isNw) "nw" else it.cities.map { c -> OccasionsCatalog.normFaCity(c) }.sorted().joinToString(",")
-            val bucket = "${if (fullHol) "hol" else "rem"}|$cityKey|${it.scope}"
+            val bucket = "${when { cls.isTraffic -> "traffic"; fullHol -> "hol"; else -> "rem" }}|$cityKey|${it.scope}"
             val trTitle = OccasionsCatalog.translateEmergencyText(it.title, lang)
             val trReason = if (it.reason.isNotBlank()) OccasionsCatalog.translateEmergencyText(it.reason, lang) else ""
             val trSource = if (it.source.isNotBlank()) OccasionsCatalog.translateEmergencyText(it.source, lang) else ""
-            val ico = if (fullHol) "🚨 " else "💻 "
+            val ico = when { cls.isTraffic -> "🚗 "; fullHol -> "🚨 "; else -> "💻 " }
             val existing = byBucket[bucket]
             if (existing == null) {
                 byBucket[bucket] = OccasionEntry(
                     title = ico + trTitle,
                     rawTitleFa = it.title,
-                    kind = if (fullHol) 1 else 2,
+                    kind = when { cls.isTraffic -> 3; fullHol -> 1; else -> 2 },
                     emergency = true,
                     reason = trReason,
                     badge = badge,
@@ -1350,7 +1377,7 @@ class HolidayData(
                 )
             }
         }
-        return byBucket.values.sortedByDescending { if (it.isHoliday) 1 else 0 }
+        return byBucket.values.sortedByDescending { when { it.isHoliday -> 2; it.isRemote -> 1; else -> 0 } }
     }
 
     companion object {
@@ -1367,34 +1394,149 @@ class HolidayData(
             return "$y-$m-$d"
         }
 
+        /** Web v84.16 format: monotonic _meta.rev + cancelled tombstones. */
+        fun docRev(root: JSONObject?): Int =
+            root?.optJSONObject("_meta")?.optInt("rev", 0)?.coerceAtLeast(0) ?: 0
+
+        private fun parseDoc(text: String?): JSONObject? =
+            try { if (text.isNullOrBlank()) null else JSONObject(text) } catch (e: Exception) {
+                Log.w("SmartCal", "holidays doc parse failed", e); null
+            }
+
+        /**
+         * Resolve the effective holidays document from bundled + cached copies.
+         * A revved document (rev > 0) wins whole: the newest rev is the truth and
+         * older/legacy copies can neither overwrite it nor resurrect a cancelled
+         * closure. Legacy-only (rev 0 everywhere) keeps the old union behaviour
+         * for transition, but cancelled tombstones still apply.
+         */
+        fun resolveHolidayDoc(bundledText: String?, cachedText: String?, archiveText: String? = null): JSONObject {
+            val bundled = parseDoc(bundledText)
+            val cached = parseDoc(cachedText)
+            val bundledRev = docRev(bundled)
+            val cachedRev = docRev(cached)
+            if (bundledRev > 0 || cachedRev > 0) {
+                val winner = if (cachedRev >= bundledRev) cached!! else bundled!!
+                val out = JSONObject(winner.toString())
+                out.put("emergency", applyCancelled(out.optJSONObject("emergency") ?: JSONObject(), out.optJSONArray("cancelled")))
+                return out
+            }
+            val primary = cached ?: bundled ?: JSONObject()
+            val out = JSONObject(primary.toString())
+            val mergedEmg = JSONObject()
+            bundled?.optJSONObject("emergency")?.let { mergeEmgInto(mergedEmg, it) }
+            cached?.optJSONObject("emergency")?.let { mergeEmgInto(mergedEmg, it) }
+            parseDoc(archiveText)?.let { mergeEmgInto(mergedEmg, it) }
+            val cancelled = JSONArray()
+            listOf(bundled, cached).forEach { doc ->
+                doc?.optJSONArray("cancelled")?.let { arr -> for (i in 0 until arr.length()) cancelled.put(arr.opt(i)) }
+            }
+            out.put("emergency", applyCancelled(mergedEmg, cancelled))
+            if (cancelled.length() > 0) out.put("cancelled", cancelled)
+            return out
+        }
+
+        /**
+         * Remove tombstoned emergency entries. A cancelled entry is either a
+         * date string ("1405-10-7", whole day) or an object with date and
+         * optional title/cities narrowing the removal.
+         */
+        fun applyCancelled(emergency: JSONObject, cancelled: JSONArray?): JSONObject {
+            if (cancelled == null || cancelled.length() == 0) return emergency
+            val out = JSONObject(emergency.toString())
+            for (i in 0 until cancelled.length()) {
+                val item = cancelled.opt(i) ?: continue
+                val date: String
+                val title: String
+                val cities: List<String>
+                when (item) {
+                    is String -> { date = item; title = ""; cities = emptyList() }
+                    is JSONObject -> {
+                        date = item.optString("date").ifBlank { item.optString("day") }
+                        title = item.optString("title")
+                        val ca = item.optJSONArray("cities")
+                        cities = buildList {
+                            if (ca != null) for (j in 0 until ca.length()) {
+                                ca.optString(j).takeIf { it.isNotBlank() }?.let { add(OccasionsCatalog.normFaCity(it)) }
+                            }
+                            item.optString("city").takeIf { it.isNotBlank() }?.let { add(OccasionsCatalog.normFaCity(it)) }
+                        }
+                    }
+                    else -> continue
+                }
+                if (date.isBlank()) continue
+                val k = normDateKey(date)
+                val arr = out.optJSONArray(k) ?: continue
+                if (title.isBlank() && cities.isEmpty()) {
+                    out.remove(k)
+                    continue
+                }
+                val kept = JSONArray()
+                for (j in 0 until arr.length()) {
+                    val o = arr.optJSONObject(j) ?: continue
+                    val titleHit = title.isNotBlank() && o.optString("title") == title
+                    val cityHit = cities.isNotEmpty() && run {
+                        val ca = o.optJSONArray("cities")
+                        val itemCities = buildList {
+                            if (ca != null) for (x in 0 until ca.length()) add(OccasionsCatalog.normFaCity(ca.optString(x)))
+                        }
+                        itemCities.any { it in cities }
+                    }
+                    if (!titleHit && !cityHit) kept.put(o)
+                }
+                if (kept.length() == 0) out.remove(k) else out.put(k, kept)
+            }
+            return out
+        }
+
         fun mergeAndSaveOnlineHolidays(ctx: Context, onlineJson: String) {
             val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val archiveRaw = prefs.getString(KEY_EMG_ARCHIVE, "{}") ?: "{}"
-            val archiveObj = try { JSONObject(archiveRaw) } catch (_: Exception) { JSONObject() }
-
-            // Also seed archive from bundled holidays.json so bundled closures are never lost
-            try {
-                val bundledText = ctx.assets.open("www/holidays.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-                JSONObject(bundledText).optJSONObject("emergency")?.let { mergeEmgInto(archiveObj, it) }
-            } catch (_: Exception) {}
-
-            // Merge previous cached holidays_json emergency
-            prefs.getString(KEY_HOLIDAYS, null)?.let { prev ->
-                try { JSONObject(prev).optJSONObject("emergency")?.let { mergeEmgInto(archiveObj, it) } } catch (_: Exception) {}
+            val online = parseDoc(onlineJson)
+            if (online == null) {
+                Log.w("SmartCal", "online holidays doc unparsable; keeping cache")
+                return
             }
-
-            // Merge newly fetched online emergency
-            try {
-                val onlineObj = JSONObject(onlineJson)
-                onlineObj.optJSONObject("emergency")?.let { mergeEmgInto(archiveObj, it) }
-                onlineObj.put("emergency", archiveObj)
-                prefs.edit()
-                    .putString(KEY_EMG_ARCHIVE, archiveObj.toString())
-                    .putString(KEY_HOLIDAYS, onlineObj.toString())
-                    .apply()
-            } catch (_: Exception) {
-                prefs.edit().putString(KEY_HOLIDAYS, onlineJson).apply()
+            val cached = parseDoc(prefs.getString(KEY_HOLIDAYS, null))
+            val onlineRev = docRev(online)
+            val cachedRev = docRev(cached)
+            if (onlineRev > 0 || cachedRev > 0) {
+                if (onlineRev < cachedRev) {
+                    Log.w("SmartCal", "ignoring stale holidays rev $onlineRev < cached $cachedRev")
+                    return
+                }
+                // Newest revved document is the whole truth; archive mirrors it
+                // exactly so a cancelled closure can never resurrect from archive.
+                val emg = applyCancelled(online.optJSONObject("emergency") ?: JSONObject(), online.optJSONArray("cancelled"))
+                online.put("emergency", emg)
+                val editor = prefs.edit().putString(KEY_HOLIDAYS, online.toString())
+                if (emg.length() == 0) editor.remove(KEY_EMG_ARCHIVE)
+                else editor.putString(KEY_EMG_ARCHIVE, emg.toString())
+                editor.apply()
+                return
             }
+            // Legacy transition: union bundled + cached + archive + online,
+            // with tombstones from any copy still applied.
+            val bundledText = try {
+                ctx.assets.open("www/holidays.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } catch (e: Exception) {
+                Log.w("SmartCal", "bundled holidays unreadable", e); null
+            }
+            val resolved = resolveHolidayDoc(
+                bundledText,
+                onlineJson,
+                prefs.getString(KEY_EMG_ARCHIVE, null)
+            )
+            // resolveHolidayDoc unions bundled+online+archive; fold cached in too
+            cached?.optJSONObject("emergency")?.let { cachedEmg ->
+                val emg = resolved.optJSONObject("emergency") ?: JSONObject()
+                mergeEmgInto(emg, cachedEmg)
+                resolved.put("emergency", applyCancelled(emg, resolved.optJSONArray("cancelled")))
+            }
+            val emg = resolved.optJSONObject("emergency") ?: JSONObject()
+            val editor = prefs.edit().putString(KEY_HOLIDAYS, resolved.toString())
+            if (emg.length() == 0) editor.remove(KEY_EMG_ARCHIVE)
+            else editor.putString(KEY_EMG_ARCHIVE, emg.toString())
+            editor.apply()
         }
 
         private fun mergeEmgInto(target: JSONObject, source: JSONObject) {
@@ -1422,26 +1564,15 @@ class HolidayData(
             val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val bundledText = try {
                 ctx.assets.open("www/holidays.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            } catch (_: Exception) { "{}" }
-            val cachedText = prefs.getString(KEY_HOLIDAYS, null)
-            val archiveText = prefs.getString(KEY_EMG_ARCHIVE, null)
-
-            val mergedEmg = JSONObject()
-            try { JSONObject(bundledText).optJSONObject("emergency")?.let { mergeEmgInto(mergedEmg, it) } } catch (_: Exception) {}
-            if (cachedText != null) {
-                try { JSONObject(cachedText).optJSONObject("emergency")?.let { mergeEmgInto(mergedEmg, it) } } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("SmartCal", "bundled holidays unreadable", e); null
             }
-            if (archiveText != null) {
-                try { mergeEmgInto(mergedEmg, JSONObject(archiveText)) } catch (_: Exception) {}
-            }
-
-            val primaryRoot = try {
-                JSONObject(cachedText ?: bundledText)
-            } catch (_: Exception) {
-                try { JSONObject(bundledText) } catch (_: Exception) { JSONObject() }
-            }
-            primaryRoot.put("emergency", mergedEmg)
-            return parse(primaryRoot)
+            val resolved = resolveHolidayDoc(
+                bundledText,
+                prefs.getString(KEY_HOLIDAYS, null),
+                prefs.getString(KEY_EMG_ARCHIVE, null)
+            )
+            return parse(resolved)
         }
 
         fun parse(root: JSONObject): HolidayData {
@@ -1468,7 +1599,11 @@ class HolidayData(
             }
 
             val emg = HashMap<String, List<RawEmergencyItem>>()
-            root.optJSONObject("emergency")?.let { eo ->
+            val effectiveEmg = applyCancelled(
+                root.optJSONObject("emergency") ?: JSONObject(),
+                root.optJSONArray("cancelled")
+            )
+            effectiveEmg.let { eo ->
                 val eKeys = eo.keys()
                 while (eKeys.hasNext()) {
                     val rawK = eKeys.next()

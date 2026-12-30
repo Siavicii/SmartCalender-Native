@@ -193,10 +193,20 @@ fun CalendarScreen(
                             .fillMaxWidth()
                             .zCascade(1)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (emgToday.any { it.isHoliday }) pal.holBg else pal.remBg)
+                            .background(
+                                when {
+                                    emgToday.any { it.isHoliday } -> pal.holBg
+                                    emgToday.any { it.isRemote } -> pal.remBg
+                                    else -> pal.sub
+                                }
+                            )
                             .border(
                                 1.dp,
-                                (if (emgToday.any { it.isHoliday }) pal.hol else pal.rem).copy(alpha = 0.45f),
+                                (when {
+                                    emgToday.any { it.isHoliday } -> pal.hol
+                                    emgToday.any { it.isRemote } -> pal.rem
+                                    else -> pal.sec
+                                }).copy(alpha = 0.45f),
                                 RoundedCornerShape(16.dp)
                             )
                             .padding(12.dp),
@@ -208,10 +218,18 @@ fun CalendarScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "🚨 ${tr(vm.lang, "اطلاعیه وضعیت اضطراری امروز", "ڕاگەیاندنی نائاسایی ئەمڕۆ", "Today's Emergency Notice")}",
+                                text = if (emgToday.all { it.isTraffic }) {
+                                    "🚗 ${tr(vm.lang, "محدودیت ترافیکی امروز", "سنوورداری هاتوچۆی ئەمڕۆ", "Today's Traffic Restriction")}"
+                                } else {
+                                    "🚨 ${tr(vm.lang, "اطلاعیه وضعیت اضطراری امروز", "ڕاگەیاندنی نائاسایی ئەمڕۆ", "Today's Emergency Notice")}"
+                                },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (emgToday.any { it.isHoliday }) pal.hol else pal.rem
+                                color = when {
+                                    emgToday.any { it.isHoliday } -> pal.hol
+                                    emgToday.any { it.isRemote } -> pal.rem
+                                    else -> pal.sec
+                                }
                             )
                             Text(
                                 text = "✕",
@@ -233,7 +251,14 @@ fun CalendarScreen(
                             )
                             val metaParts = buildList {
                                 if (e.badge.isNotBlank()) add(e.badge)
-                                if (e.reason.isNotBlank()) add("${tr(vm.lang, "علت", "هۆکار", "Reason")}: ${e.reason}")
+                                if (e.reason.isNotBlank()) {
+                                    val reasonLabel = if (e.isTraffic) {
+                                        tr(vm.lang, "علت محدودیت", "هۆکاری سنوورداری", "Restriction reason")
+                                    } else {
+                                        tr(vm.lang, "علت", "هۆکار", "Reason")
+                                    }
+                                    add("$reasonLabel: ${e.reason}")
+                                }
                                 if (e.source.isNotBlank()) add("${tr(vm.lang, "منبع", "سەرچاوە", "Source")}: ${e.source}")
                             }
                             if (metaParts.isNotEmpty()) {
@@ -858,7 +883,7 @@ private fun CalendarDayCellItem(
     val isOfficialHol = entries.any { it.isHoliday }
     val isHol = isOfficialHol || (cell.weekdaySatIndex in vm.weekends)
     val isRem = !isOfficialHol && entries.any { it.isRemote }
-    val hasRegularOcc = entries.any { !it.isHoliday && !it.isRemote }
+    val hasRegularOcc = entries.any { !it.isHoliday && !it.isRemote && !it.isTraffic }
 
     val bg = when {
         isSel -> pal.pri

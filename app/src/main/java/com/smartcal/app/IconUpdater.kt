@@ -1,5 +1,7 @@
 package com.smartcal.app
 
+import android.util.Log
+
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
@@ -77,7 +79,7 @@ object IconUpdater {
             .putBoolean(KEY_STATUS_NOTIF_ENABLED, enabled)
             .apply()
         if (enabled) {
-            try { scheduleNextMidnight(context) } catch (_: Exception) {}
+            try { scheduleNextMidnight(context) } catch (e: Exception) { Log.w("SmartCal", "IconUpdater.kt operation failed", e) }
             refreshStatusDateNotificationIfEnabled(context)
         } else cancelStatusDateNotification(context)
     }
@@ -120,7 +122,7 @@ object IconUpdater {
                     }
                     nm.createNotificationChannel(statusChannel)
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "IconUpdater.kt operation failed", e) }
         }
     }
 
@@ -173,12 +175,12 @@ object IconUpdater {
             } catch (_: Exception) { false }
             if (!isEnabled(targetAlias)) {
                 try { pm.setComponentEnabledSetting(aliasComponent(targetAlias),
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP) } catch (_: Exception) {}
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP) } catch (e: Exception) { Log.w("SmartCal", "IconUpdater.kt operation failed", e) }
             }
             for (alias in VALID_ALIASES) {
                 if (alias != targetAlias && isEnabled(alias)) {
                     try { pm.setComponentEnabledSetting(aliasComponent(alias),
-                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) } catch (_: Exception) {}
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) } catch (e: Exception) { Log.w("SmartCal", "IconUpdater.kt operation failed", e) }
                 }
             }
             if (rawLastAlias != targetAlias) prefs.edit().putString(KEY_LAST_ALIAS, targetAlias).apply()
@@ -192,7 +194,7 @@ object IconUpdater {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_STATUS_NOTIF_ENABLED, true)
 
     fun cancelStatusDateNotification(context: Context) {
-        try { (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(STATUS_NOTIF_ID) } catch (_: Exception) {}
+        try { (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(STATUS_NOTIF_ID) } catch (e: Exception) { Log.w("SmartCal", "IconUpdater.kt operation failed", e) }
     }
 
     fun refreshStatusDateNotificationIfEnabled(context: Context) {
@@ -279,7 +281,7 @@ object IconUpdater {
 
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(STATUS_NOTIF_ID, notif)
-        } catch (_: Exception) {}
+        } catch (e: Exception) { Log.w("SmartCal", "IconUpdater.kt operation failed", e) }
     }
 
     fun createDayNumberBitmap(dayText: String): Bitmap {

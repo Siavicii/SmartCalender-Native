@@ -1,5 +1,7 @@
 package com.smartcal.app
 
+import android.util.Log
+
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -31,7 +33,7 @@ class SmartCalMarketWidgetProvider : AppWidgetProvider() {
                     .putString(KEY_JSON, jsonStr)
                     .apply()
                 updateAllWidgets(context)
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "SmartCalMarketWidgetProvider.kt operation failed", e) }
         }
 
         fun updateAllWidgets(context: Context) {
@@ -41,7 +43,7 @@ class SmartCalMarketWidgetProvider : AppWidgetProvider() {
                 for (id in ids) {
                     updateSingleWidget(context, mgr, id)
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "SmartCalMarketWidgetProvider.kt operation failed", e) }
         }
 
         private fun updateSingleWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
@@ -136,7 +138,7 @@ class SmartCalMarketWidgetProvider : AppWidgetProvider() {
                         emptyTaskMsg
                     }
                     views.setTextViewText(R.id.mktWidgetTasks, taskLine)
-                } catch (_: Exception) {}
+                } catch (e: Exception) { Log.w("SmartCal", "SmartCalMarketWidgetProvider.kt operation failed", e) }
             }
 
             val openIntent = Intent(context, NativeMainActivity::class.java).apply {

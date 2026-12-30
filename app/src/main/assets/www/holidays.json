@@ -2500,6 +2500,85 @@
         ],
         "isHoliday": false,
         "source": "کارگروه اضطرار آلودگی هوای استان تهران"
+      },
+      {
+        "title": "تعطیلی مدارس دوشنبه ۷ دی ۱۴۰۵ در استان‌ها",
+        "reason": "وضعیت فعالیت مدارس استان‌ها",
+        "type": "holiday",
+        "nationwide": false,
+        "scope": "schools",
+        "cities": [
+          "استان‌ها"
+        ],
+        "isHoliday": true,
+        "source": "شناسنامه قانون"
+      }
+    ],
+    "1405-10-8": [
+      {
+        "title": "غیرحضوری شدن مدارس ۱۰ شهر آذربایجان‌ غربی به دلیل بارش برف",
+        "reason": "بارش برف، پیش‌بینی کاهش دما و احتمال یخبندان",
+        "type": "remote",
+        "nationwide": false,
+        "scope": "schools",
+        "cities": [
+          "ارومیه",
+          "پیرانشهر",
+          "اشنویه"
+        ],
+        "isHoliday": false,
+        "source": "ایرنا"
+      }
+    ],
+    "1405-10-9": [
+      {
+        "title": "تعطیلی مهدکودک‌ها و پیش‌دبستانی‌ها و غیرحضوری شدن مدارس ابتدایی استان تهران",
+        "reason": "آلودگی هوا",
+        "type": "holiday",
+        "nationwide": false,
+        "scope": "schools",
+        "cities": [
+          "تهران",
+          "تهران"
+        ],
+        "isHoliday": true,
+        "source": "ایسنا"
+      },
+      {
+        "title": "اجرای طرح زوج و فرد از درب منازل در پایتخت",
+        "reason": "آلودگی هوا",
+        "type": "traffic",
+        "nationwide": false,
+        "scope": "traffic",
+        "cities": [
+          "تهران"
+        ],
+        "isHoliday": false,
+        "source": "ایسنا"
+      },
+      {
+        "title": "غیرحضوری شدن مدارس مهدکودک‌ها، پیش‌دبستانی‌ها و مدارس ابتدایی استان تهران",
+        "reason": "آلودگی هوا",
+        "type": "remote",
+        "nationwide": false,
+        "scope": "schools",
+        "cities": [
+          "تهران"
+        ],
+        "isHoliday": false,
+        "source": "ایسنا اجتماعی"
+      },
+      {
+        "title": "اجرای ۲۴ ساعته طرح زوج و فرد از درب منازل در تهران",
+        "reason": "آلودگی هوا",
+        "type": "traffic",
+        "nationwide": false,
+        "scope": "traffic",
+        "cities": [
+          "تهران"
+        ],
+        "isHoliday": false,
+        "source": "فرارو"
       }
     ]
   },
@@ -2510,7 +2589,9 @@
       "1406"
     ],
     "last_time_ir_check": "1405-9-17",
-    "last_time_ir_check_ts": 1796721872
+    "last_time_ir_check_ts": 1796721872,
+    "rev": 3,
+    "updated_at": "2026-12-30T05:30:34Z"
   },
   "1405": {
     "1-1": [
@@ -2821,5 +2902,6 @@
         1
       ]
     ]
-  }
+  },
+  "cancelled": []
 }

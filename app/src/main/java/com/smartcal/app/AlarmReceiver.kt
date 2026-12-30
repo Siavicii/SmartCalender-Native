@@ -1,5 +1,7 @@
 package com.smartcal.app
 
+import android.util.Log
+
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -98,7 +100,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 if (persist) {
                     saveAlarm(context, triggerMs, title, body, reqCode)
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "AlarmReceiver.kt operation failed", e) }
         }
 
         private fun saveAlarm(context: Context, triggerMs: Long, title: String, body: String, reqCode: Int) {
@@ -112,7 +114,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 }
                 map.put(reqCode.toString(), entry)
                 prefs.edit().putString(KEY_ALARMS_JSON, map.toString()).apply()
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "AlarmReceiver.kt operation failed", e) }
         }
 
         fun removeSavedAlarm(context: Context, reqCode: Int) {
@@ -123,7 +125,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     map.remove(reqCode.toString())
                     prefs.edit().putString(KEY_ALARMS_JSON, map.toString()).apply()
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "AlarmReceiver.kt operation failed", e) }
         }
 
         fun rescheduleAllSavedAlarms(context: Context) {
@@ -146,7 +148,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     }
                 }
                 prefs.edit().putString(KEY_ALARMS_JSON, kept.toString()).apply()
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.w("SmartCal", "AlarmReceiver.kt operation failed", e) }
         }
     }
 }

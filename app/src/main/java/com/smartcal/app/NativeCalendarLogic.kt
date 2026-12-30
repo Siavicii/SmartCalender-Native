@@ -10,6 +10,11 @@ import java.util.Calendar
  */
 object NativeCalendarLogic {
 
+    /** Christmas festive window, unified with web v84.19: 24 Dec through 2 Jan. */
+    fun isChristmasWindow(gregorianMonth: Int, gregorianDay: Int): Boolean =
+        (gregorianMonth == 12 && gregorianDay in 24..31) ||
+            (gregorianMonth == 1 && gregorianDay in 1..2)
+
     val monthNamesFa = listOf(
         "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
         "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"

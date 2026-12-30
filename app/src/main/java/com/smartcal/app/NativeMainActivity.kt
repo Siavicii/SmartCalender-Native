@@ -1,6 +1,7 @@
 package com.smartcal.app
 
 import android.graphics.Color as AndroidColor
+import android.util.Log
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -59,6 +60,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class NativeMainActivity : ComponentActivity() {
+    private var vmRef: SmartCalViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -69,20 +72,27 @@ class NativeMainActivity : ComponentActivity() {
         try {
             IconUpdater.scheduleNextMidnight(this)
             IconUpdater.refreshStatusDateNotificationIfEnabled(this)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w("SmartCal", "icon/status-date init failed", e)
+        }
 
         setContent {
             val vm: SmartCalViewModel = viewModel()
+            vmRef = vm
             SmartCalNativeRoot(activity = this, vm = vm)
         }
     }
 
     override fun onStop() {
         super.onStop()
+        // Privacy PIN re-locks whenever the app leaves the foreground.
+        vmRef?.lockPin()
         // Sync dynamic launcher icon alias when leaving foreground so launching never flickers
         try {
             IconUpdater.updateTodayIcon(this)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w("SmartCal", "dynamic icon sync failed", e)
+        }
     }
 }
 
