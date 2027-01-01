@@ -157,26 +157,95 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     var fullscreenCal by mutableStateOf(false)
         private set
 
-    var cardOrderCal by mutableStateOf(DEFAULT_CAL_CARDS)
+    // --- Card reordering (web card-tools.js parity, persisted) ---
+    var cardOrderCal by mutableStateOf(loadCardOrder("cal", DEFAULT_CAL_CARDS))
         private set
-    var cardOrderMkt by mutableStateOf(DEFAULT_MKT_CARDS)
+    var cardOrderMkt by mutableStateOf(loadCardOrder("mkt", DEFAULT_MKT_CARDS))
         private set
     var layoutEditMode by mutableStateOf(false)
         private set
+
+    // --- In-app update check ---
     var updateInfo by mutableStateOf<UpdateInfo?>(null)
         private set
     var updateChecking by mutableStateOf(false)
         private set
-    var updateDismissedVersion by mutableStateOf("")
+    var updateDismissedVersion by mutableStateOf(np.getString("update_dismissed", "") ?: "")
         private set
-    val currentVersion: String get() = BuildConfig.VERSION_NAME
-    fun checkForUpdate(manual: Boolean) {}
-    fun dismissUpdate() { updateInfo = null }
-    private fun maybeAutoCheckUpdate() {}
-    fun setLayoutEditMode(on: Boolean) { layoutEditMode = on }
-    fun moveCard(group: String, id: String, dir: Int) {}
-    fun resetCardOrder() {}
 
+    val currentVersion: String get() = BuildConfig.VERSION_NAME
+
+    fun checkForUpdate(manual: Boolean) {
+        if (updateChecking) return
+        updateChecking = true
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) { fetchLatestRelease() }
+            updateChecking = false
+            np.edit().putLong("update_last_check_ms", System.currentTimeMillis()).apply()
+            if (info != null && compareVersions(info.version, currentVersion) > 0) {
+                updateInfo = info
+                if (manual) {
+                    showToast(
+                        tr(lang, "نسخه جدید", "وەشانی نوێ", "New version") +
+                            " v" + locDigits(lang, info.version) + " ✨"
+                    )
+                }
+            } else {
+                updateInfo = null
+                if (manual) {
+                    showToast(
+                        if (info == null)
+                            tr(lang, "بررسی بروزرسانی ممکن نشد؛ اینترنت را چک کن", "پشکنین سەرنەکەوت", "Update check failed; check your connection")
+                        else
+                            tr(lang, "برنامه به‌روز است ✅", "ئەپەکە نوێیە ✅", "You are up to date ✅") +
+                                " v" + locDigits(lang, currentVersion)
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        updateInfo?.let {
+            updateDismissedVersion = it.version
+            np.edit().putString("update_dismissed", it.version).apply()
+        }
+        updateInfo = null
+    }
+
+    private fun maybeAutoCheckUpdate() {
+        val last = np.getLong("update_last_check_ms", 0L)
+        if (System.currentTimeMillis() - last > 24L * 3600_000L) {
+            checkForUpdate(manual = false)
+        }
+    }
+
+    private fun loadCardOrder(group: String, defaults: List<String>): List<String> {
+        val saved = np.getString("card_order_$group", null)
+            ?.split(",")?.map { it.trim() }?.filter { it in defaults }
+            .orEmpty()
+        return (saved + defaults.filter { it !in saved }).distinct()
+    }
+
+    fun setLayoutEditMode(on: Boolean) { layoutEditMode = on }
+
+    fun moveCard(group: String, id: String, dir: Int) {
+        val current = if (group == "mkt") cardOrderMkt else cardOrderCal
+        val idx = current.indexOf(id)
+        val target = idx + dir
+        if (idx < 0 || target !in current.indices) return
+        val next = current.toMutableList().apply {
+            removeAt(idx); add(target, id)
+        }
+        if (group == "mkt") cardOrderMkt = next else cardOrderCal = next
+        np.edit().putString("card_order_$group", next.joinToString(",")).apply()
+    }
+
+    fun resetCardOrder() {
+        cardOrderCal = DEFAULT_CAL_CARDS
+        cardOrderMkt = DEFAULT_MKT_CARDS
+        np.edit().remove("card_order_cal").remove("card_order_mkt").apply()
+    }
     var monthAnimDir by mutableIntStateOf(1)
         private set
 
