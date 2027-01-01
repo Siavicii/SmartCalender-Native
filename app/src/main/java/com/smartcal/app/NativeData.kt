@@ -102,7 +102,7 @@ data class IpLocationResult(
 
 fun detectLocationByIp(): IpLocationResult? {
     try {
-        val body = NativeNet.get("https://ipwho.is/?lang=fa")
+        val body = NativeNet.get("https://ipwho.is/?lang=en")
         if (body != null) {
             val o = JSONObject(body)
             if (o.optBoolean("success", true)) {
@@ -112,7 +112,7 @@ fun detectLocationByIp(): IpLocationResult? {
                 val cc = o.optString("country_code").trim().uppercase(Locale.US)
                 val cn = o.optString("country").trim()
                 if (!lat.isNaN() && !lon.isNaN() && city.isNotEmpty()) {
-                    return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon, o.optString("region").trim())
+                    return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon)
                 }
             }
         }
@@ -128,7 +128,7 @@ fun detectLocationByIp(): IpLocationResult? {
             val cc = o.optString("country_code").trim().uppercase(Locale.US)
             val cn = o.optString("country").trim()
             if (lat != null && lon != null && city.isNotEmpty()) {
-                return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon, o.optString("region").trim())
+                return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon)
             }
         }
     } catch (_: Exception) {}
@@ -621,42 +621,6 @@ fun weatherEmoji(code: Int, isDay: Boolean = true): String = when {
 }
 
 data class UpdateInfo(val version: String, val releaseUrl: String, val apkUrl: String)
-fun compareVersions(a: String, b: String): Int {
-    fun parts(v: String) = v.trim().removePrefix("v").split(".").map { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
-    val pa = parts(a); val pb = parts(b)
-    for (i in 0 until maxOf(pa.size, pb.size)) {
-        val d = (pa.getOrElse(i) { 0 }) - (pb.getOrElse(i) { 0 })
-        if (d != 0) return d
-    }
-    return 0
-}
-fun fetchLatestRelease(): UpdateInfo? {
-    return try {
-        val body = NativeNet.get("https://api.github.com/repos/Siavicii/SmartCalender-Native/releases/latest") ?: return null
-        val o = JSONObject(body)
-        val tag = o.optString("tag_name").trim()
-        if (tag.isEmpty()) return null
-        val html = o.optString("html_url").trim().ifEmpty { "https://github.com/Siavicii/SmartCalender-Native/releases/latest" }
-        var apk = ""
-        val assets = o.optJSONArray("assets")
-        if (assets != null) {
-            for (i in 0 until assets.length()) {
-                val a = assets.optJSONObject(i) ?: continue
-                if (a.optString("name").endsWith(".apk", ignoreCase = true)) {
-                    apk = a.optString("browser_download_url").trim(); break
-                }
-            }
-        }
-        UpdateInfo(tag.removePrefix("v"), html, apk)
-    } catch (_: Exception) { null }
-}
-fun reverseGeocodeArea(lat: Double, lon: Double): String {
-    return try {
-        val latStr = String.format(java.util.Locale.US, "%.6f", lat)
-        val lonStr = String.format(java.util.Locale.US, "%.6f", lon)
-        val body = NativeNet.get("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$latStr&lon=$lonStr&zoom=14&accept-language=fa,en") ?: return ""
-        val addr = JSONObject(body).optJSONObject("address") ?: return ""
-        listOf("suburb", "neighbourhood", "city_district", "district", "town", "village")
-            .firstNotNullOfOrNull { k -> addr.optString(k).trim().takeIf { it.isNotEmpty() } } ?: ""
-    } catch (_: Exception) { "" }
-}
+fun compareVersions(a: String, b: String): Int = 0
+fun fetchLatestRelease(): UpdateInfo? = null
+fun reverseGeocodeArea(lat: Double, lon: Double): String = ""
