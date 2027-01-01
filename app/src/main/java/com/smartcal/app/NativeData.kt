@@ -96,13 +96,12 @@ data class IpLocationResult(
     val countryCode: String,
     val countryName: String,
     val lat: Double,
-    val lon: Double,
-    val region: String = ""
+    val lon: Double
 )
 
 fun detectLocationByIp(): IpLocationResult? {
     try {
-        val body = NativeNet.get("https://ipwho.is/?lang=fa")
+        val body = NativeNet.get("https://ipwho.is/?lang=en")
         if (body != null) {
             val o = JSONObject(body)
             if (o.optBoolean("success", true)) {
@@ -112,7 +111,7 @@ fun detectLocationByIp(): IpLocationResult? {
                 val cc = o.optString("country_code").trim().uppercase(Locale.US)
                 val cn = o.optString("country").trim()
                 if (!lat.isNaN() && !lon.isNaN() && city.isNotEmpty()) {
-                    return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon, o.optString("region").trim())
+                    return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon)
                 }
             }
         }
@@ -128,32 +127,11 @@ fun detectLocationByIp(): IpLocationResult? {
             val cc = o.optString("country_code").trim().uppercase(Locale.US)
             val cn = o.optString("country").trim()
             if (lat != null && lon != null && city.isNotEmpty()) {
-                return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon, o.optString("region").trim())
+                return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon)
             }
         }
     } catch (_: Exception) {}
     return null
-}
-
-/**
- * Reverse-geocode coordinates to a district/area name in Persian
- * (web location.js parity: Nominatim with accept-language=fa).
- * Returns e.g. "ولنجک" for north Tehran, or "" when unavailable.
- */
-fun reverseGeocodeArea(lat: Double, lon: Double): String {
-    return try {
-        val latStr = String.format(Locale.US, "%.6f", lat)
-        val lonStr = String.format(Locale.US, "%.6f", lon)
-        val url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2" +
-            "&lat=$latStr&lon=$lonStr&zoom=14&accept-language=fa,en"
-        val body = NativeNet.get(url) ?: return ""
-        val addr = JSONObject(body).optJSONObject("address") ?: return ""
-        listOf("suburb", "neighbourhood", "city_district", "district", "town", "village")
-            .firstNotNullOfOrNull { k -> addr.optString(k).trim().takeIf { it.isNotEmpty() } }
-            ?: ""
-    } catch (_: Exception) {
-        ""
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -181,9 +159,7 @@ data class WeatherInfo(
     val uvMax: Double = 0.0,
     val rainProbToday: Int = 0,
     val sunrise: String = "",
-    val sunset: String = "",
-    val observedAt: String = "",
-    val aqiSource: String = ""
+    val sunset: String = ""
 )
 
 fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo? {
@@ -246,7 +222,6 @@ fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo?
 
     var aqi: Int? = null
     var pm25: Double? = null
-    var aqiSource = ""
     val cleanToken = waqiToken.trim()
     if (cleanToken.isNotEmpty()) {
         try {
@@ -257,7 +232,7 @@ fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo?
                 if (wo.optString("status") == "ok") {
                     val data = wo.optJSONObject("data")
                     val v = data?.optInt("aqi", -1) ?: -1
-                    if (v >= 0) { aqi = v; aqiSource = "WAQI" }
+                    if (v >= 0) aqi = v
                 }
             }
         } catch (_: Exception) {}
@@ -271,7 +246,7 @@ fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo?
                 val aqiCurrent = JSONObject(aqiBody).optJSONObject("current")
                 if (aqiCurrent != null) {
                     val aqiValue = aqiCurrent.optDouble("us_aqi", Double.NaN)
-                    if (!aqiValue.isNaN()) { aqi = aqiValue.roundToLong().toInt(); aqiSource = "Open-Meteo CAMS" }
+                    if (!aqiValue.isNaN()) aqi = aqiValue.roundToLong().toInt()
                     val pmValue = aqiCurrent.optDouble("pm2_5", Double.NaN)
                     if (!pmValue.isNaN()) pm25 = pmValue
                 }
@@ -292,9 +267,7 @@ fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo?
         uvMax = uvMax,
         rainProbToday = rainProbToday,
         sunrise = sunriseStr,
-        sunset = sunsetStr,
-        observedAt = current.optString("time").substringAfter('T', ""),
-        aqiSource = aqiSource
+        sunset = sunsetStr
     )
 }
 
@@ -306,8 +279,7 @@ data class CityResult(
     val name: String,
     val lat: Double,
     val lon: Double,
-    val country: String,
-    val region: String = ""
+    val country: String
 )
 
 fun searchCity(q: String, lang: String = "fa"): List<CityResult> {
@@ -328,8 +300,8 @@ fun searchCity(q: String, lang: String = "fa"): List<CityResult> {
                 val lon = item.optDouble("longitude", Double.NaN)
                 if (name.isEmpty() || lat.isNaN() || lon.isNaN()) continue
                 val country = item.optString("country").trim()
-                val region = item.optString("admin1").trim()
-                add(CityResult(name = name, lat = lat, lon = lon, country = country.ifEmpty { region }, region = region))
+                    .ifEmpty { item.optString("admin1").trim() }
+                add(CityResult(name = name, lat = lat, lon = lon, country = country))
             }
         }
     } catch (_: Exception) {
@@ -363,8 +335,7 @@ data class MarketResult(
     val sourceFa: String,
     val sourceKu: String,
     val sourceEn: String,
-    val live: Boolean,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val live: Boolean
 )
 
 private const val SMARTCAL_PROXY = "https://smartcal-proxy.siavash-hesami.workers.dev"
@@ -642,59 +613,4 @@ fun weatherEmoji(code: Int, isDay: Boolean = true): String = when {
     code in 85..86 -> "🌨️"
     code >= 95 -> "⛈️"
     else -> "⛅"
-}
-
-
-// ---------------------------------------------------------------------------
-// In-app update check (GitHub Releases of Siavicii/SmartCalender-Native)
-// ---------------------------------------------------------------------------
-
-data class UpdateInfo(
-    val version: String,
-    val releaseUrl: String,
-    val apkUrl: String
-)
-
-/** Compare dotted versions; returns >0 when [a] is newer than [b]. */
-fun compareVersions(a: String, b: String): Int {
-    fun parts(v: String) = v.trim().removePrefix("v").removePrefix("V")
-        .split(".").map { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
-    val pa = parts(a); val pb = parts(b)
-    for (i in 0 until maxOf(pa.size, pb.size)) {
-        val d = (pa.getOrElse(i) { 0 }) - (pb.getOrElse(i) { 0 })
-        if (d != 0) return d
-    }
-    return 0
-}
-
-/**
- * Latest GitHub release, or null on any network/parse failure (silent).
- * Blocking I/O: call off the main thread.
- */
-fun fetchLatestRelease(): UpdateInfo? {
-    return try {
-        val body = NativeNet.get(
-            "https://api.github.com/repos/Siavicii/SmartCalender-Native/releases/latest"
-        ) ?: return null
-        val o = JSONObject(body)
-        val tag = o.optString("tag_name").trim()
-        if (tag.isEmpty()) return null
-        val html = o.optString("html_url").trim()
-            .ifEmpty { "https://github.com/Siavicii/SmartCalender-Native/releases/latest" }
-        var apk = ""
-        val assets = o.optJSONArray("assets")
-        if (assets != null) {
-            for (i in 0 until assets.length()) {
-                val a = assets.optJSONObject(i) ?: continue
-                val name = a.optString("name")
-                if (name.endsWith(".apk", ignoreCase = true)) {
-                    apk = a.optString("browser_download_url").trim()
-                    break
-                }
-            }
-        }
-        UpdateInfo(tag.removePrefix("v"), html, apk)
-    } catch (_: Exception) {
-        null
-    }
 }

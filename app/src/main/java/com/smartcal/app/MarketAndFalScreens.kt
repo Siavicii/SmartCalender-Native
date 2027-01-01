@@ -101,16 +101,6 @@ fun MarketScreen(vm: SmartCalViewModel, pal: WebPalette) {
                             fontSize = 11.8.sp,
                             color = pal.sec
                         )
-                        if (vm.marketUpdatedAtMs > 0L) {
-                            val cal = java.util.Calendar.getInstance().apply { timeInMillis = vm.marketUpdatedAtMs }
-                            val hh = cal.get(java.util.Calendar.HOUR_OF_DAY).toString().padStart(2, '0')
-                            val mm = cal.get(java.util.Calendar.MINUTE).toString().padStart(2, '0')
-                            Text(
-                                text = "🕐 ${tr(vm.lang, "آخرین بروزرسانی", "دوایین نوێکردنەوە", "Last updated")}: ${locDigits(vm.lang, "$hh:$mm")}",
-                                fontSize = 11.sp,
-                                color = pal.sec
-                            )
-                        }
                     }
                     IBnt(pal = pal, text = tr(vm.lang, "بروزرسانی", "نوێکردنەوە", "Refresh"), icon = WebIcon.REFRESH) {
                         vm.refreshMarket()
@@ -256,8 +246,7 @@ private fun MarketAssetRow(vm: SmartCalViewModel, pal: WebPalette, item: MarketI
             )
             if (item.change.isNotBlank()) {
                 Text(
-                    text = item.change.replace("%", "").toDoubleOrNull()?.let { locPercent(vm.lang, it) }
-                        ?: locDigits(vm.lang, item.change),
+                    text = locDigits(vm.lang, item.change),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (item.change.contains("-")) pal.hol else pal.grn
