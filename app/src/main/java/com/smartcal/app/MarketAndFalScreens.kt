@@ -184,8 +184,6 @@ fun MarketScreen(vm: SmartCalViewModel, pal: WebPalette) {
                     }
                 }
             }
-        }
-
             }
             else -> {
         // 2) 3-Tab Pro Suite Card
