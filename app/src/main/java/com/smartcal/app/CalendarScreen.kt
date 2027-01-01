@@ -694,6 +694,7 @@ private fun PrayerTimesCardSection(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun MainCalendarGridCard(
     vm: SmartCalViewModel,
