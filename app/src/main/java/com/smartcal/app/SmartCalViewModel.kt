@@ -233,6 +233,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         SmartCalExtras.cardOrderMkt = loadCardOrder("mkt", DEFAULT_MKT_CARDS)
         SmartCalExtras.updateDismissedVersion = np.getString("update_dismissed", "") ?: ""
         SmartCalExtras.region = np.getString("region", "") ?: ""
+        maybeAutoCheckUpdate()
     }
 
     private fun loadCardOrder(group: String, defaults: List<String>): List<String> {
@@ -386,7 +387,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
             }
             syncWidgetsAndIcon(deferIcon = true)
             launch { refreshWeather() }
-            maybeAutoCheckUpdate()
+            initExtras()
             launch { refreshMarket() }
             launch { refreshDailyFalSilently() }
             launch { refreshHolidaysSilently() }
