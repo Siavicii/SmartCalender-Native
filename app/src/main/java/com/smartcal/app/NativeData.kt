@@ -96,8 +96,7 @@ data class IpLocationResult(
     val countryCode: String,
     val countryName: String,
     val lat: Double,
-    val lon: Double,
-    val region: String = ""
+    val lon: Double
 )
 
 fun detectLocationByIp(): IpLocationResult? {
@@ -160,9 +159,7 @@ data class WeatherInfo(
     val uvMax: Double = 0.0,
     val rainProbToday: Int = 0,
     val sunrise: String = "",
-    val sunset: String = "",
-    val observedAt: String = "",
-    val aqiSource: String = ""
+    val sunset: String = ""
 )
 
 fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo? {
@@ -282,8 +279,7 @@ data class CityResult(
     val name: String,
     val lat: Double,
     val lon: Double,
-    val country: String,
-    val region: String = ""
+    val country: String
 )
 
 fun searchCity(q: String, lang: String = "fa"): List<CityResult> {
@@ -339,8 +335,7 @@ data class MarketResult(
     val sourceFa: String,
     val sourceKu: String,
     val sourceEn: String,
-    val live: Boolean,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val live: Boolean
 )
 
 private const val SMARTCAL_PROXY = "https://smartcal-proxy.siavash-hesami.workers.dev"
@@ -619,8 +614,3 @@ fun weatherEmoji(code: Int, isDay: Boolean = true): String = when {
     code >= 95 -> "⛈️"
     else -> "⛅"
 }
-
-data class UpdateInfo(val version: String, val releaseUrl: String, val apkUrl: String)
-fun compareVersions(a: String, b: String): Int = 0
-fun fetchLatestRelease(): UpdateInfo? = null
-fun reverseGeocodeArea(lat: Double, lon: Double): String = ""

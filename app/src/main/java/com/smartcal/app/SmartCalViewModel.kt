@@ -157,28 +157,6 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         private set
     var fullscreenCal by mutableStateOf(false)
         private set
-    var cardOrderCal by mutableStateOf(DEFAULT_CAL_CARDS)
-        private set
-    var cardOrderMkt by mutableStateOf(DEFAULT_MKT_CARDS)
-        private set
-    var layoutEditMode by mutableStateOf(false)
-        private set
-    var updateInfo by mutableStateOf<UpdateInfo?>(null)
-        private set
-    var updateChecking by mutableStateOf(false)
-        private set
-    var updateDismissedVersion by mutableStateOf("")
-        private set
-    var region by mutableStateOf("")
-        private set
-    var marketUpdatedAtMs by mutableLongStateOf(0L)
-        private set
-    val currentVersion: String get() = BuildConfig.VERSION_NAME
-    fun checkForUpdate(manual: Boolean) {}
-    fun dismissUpdate() { updateInfo = null }
-    fun setLayoutEditMode(on: Boolean) { layoutEditMode = on }
-    fun moveCard(group: String, id: String, dir: Int) {}
-    fun resetCardOrder() {}
     var monthAnimDir by mutableIntStateOf(1)
         private set
 
@@ -666,7 +644,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun selectCity(name: String, newLat: Double, newLon: Double, saveCustom: Boolean = false, newRegion: String = "") {
+    fun selectCity(name: String, newLat: Double, newLon: Double, saveCustom: Boolean = false) {
         city = name
         lat = newLat
         lon = newLon
@@ -1555,6 +1533,3 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         np.edit().putString("custom_cities_json", arr.toString()).apply()
     }
 }
-
-val DEFAULT_CAL_CARDS = listOf("weatherCard", "prayerCard", "calCard", "dayDetailCard", "countdownCard", "monthEvCard")
-val DEFAULT_MKT_CARDS = listOf("mktRatesCard", "mktProCard")
