@@ -182,6 +182,7 @@ fun SmartCalNativeRoot(
     }
 }
 
+@android.annotation.SuppressLint("UnsafeIntentLaunch", "QueryPermissionsNeeded")
 @Composable
 private fun SmartCalMainShell(
     vm: SmartCalViewModel,

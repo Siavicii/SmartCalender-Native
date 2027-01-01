@@ -289,6 +289,7 @@ private fun CompactSwitchRow(
 // 2. Settings Sheet (Weekends, Status Notification, PIN Lock, Backup & WAQI)
 // ===========================================================================
 
+@android.annotation.SuppressLint("UnsafeIntentLaunch", "QueryPermissionsNeeded")
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Unit) {
