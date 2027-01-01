@@ -419,6 +419,28 @@ fun locNum(lang: String, n: Number): String {
     return fa.map { map[it] ?: it }.joinToString("")
 }
 
+/** Year without thousand separators (۱۴۰۵ / 2726 / 2027), digits localized. */
+fun locYear(lang: String, year: Int): String = locDigits(lang, year.toString())
+
+/**
+ * Signed percent with correct visual order in RTL and LTR:
+ * fa/ku -> ‎+۰٫۴۳٪‎ rendered with the sign before the number and ٪ after it,
+ * using bidi isolates so Android does not flip it to ٪۰٫۴۳+ .
+ * en -> +0.43%.
+ */
+fun locPercent(lang: String, value: Double, decimals: Int = 2): String {
+    val sign = if (value < 0) "-" else "+"
+    val abs = kotlin.math.abs(value)
+    val num = locNum(lang, (abs * 100).let { kotlin.math.round(it) / 100.0 })
+    // locNum groups and localizes; ensure fixed decimals for small percents
+    val fixed = if (decimals == 2) {
+        val raw = String.format(java.util.Locale.US, "%.2f", abs)
+        locDigits(lang, raw).replace('.', if (lang == "en") '.' else '٫')
+    } else num
+    val pct = if (lang == "en") "%" else "٪"
+    return if (lang == "en") "$sign$fixed$pct" else "\u2066$sign$fixed$pct\u2069"
+}
+
 fun localizedFontChoices(lang: String): List<Pair<String, String>> = listOf(
     "vazirmatn" to when (lang) { "en" -> "1. Vazirmatn + Inter"; "ku" -> "١. وەزیرمەتن (Vazirmatn)"; else -> "۱. وزیرمتن + اینتر (Vazirmatn)" },
     "iransans" to when (lang) { "en" -> "2. Shabnam / IRANSans"; "ku" -> "٢. شەبنەم / ئێرانسەنس"; else -> "۲. شبنم / ایران‌سنس (Shabnam)" },
@@ -452,13 +474,4 @@ fun localizedUiStyleName(id: String, lang: String): String = when (id) {
     "brutal" -> when (lang) { "en" -> "Neo-Brutal"; "ku" -> "بوێرانە (Brutal)"; else -> "جسورانه (Brutal)" }
     "birthday" -> when (lang) { "en" -> "🎂 Birthday Party"; "ku" -> "🎂 جەژنی لەدایکبوون"; else -> "🎂 جشن تولد" }
     else -> id
-}
-
-fun locYear(lang: String, year: Int): String = locDigits(lang, year.toString())
-fun locPercent(lang: String, value: Double, decimals: Int = 2): String {
-    val sign = if (value < 0) "-" else "+"
-    val raw = String.format(java.util.Locale.US, "%.2f", kotlin.math.abs(value))
-    val fixed = locDigits(lang, raw).replace('.', if (lang == "en") '.' else '٫')
-    val pct = if (lang == "en") "%" else "٪"
-    return if (lang == "en") "$sign$fixed$pct" else "\u2066$sign$fixed$pct\u2069"
 }

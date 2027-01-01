@@ -103,9 +103,35 @@ object OccasionsCatalog {
         "مکان فعلی" to "Current Location",
     )
 
-    fun canonicalCity(city: String): String = city.trim()
-    fun translateCity(city: String, lang: String): String = if (lang == "en") cityEnMap[city] ?: city else city
-    fun provinceOf(city: String): String? = cityToProvince[city]
+    private val cityFaMap: Map<String, String> by lazy {
+        // Reverse map: English names stored by IP detection / search must not
+        // leak into the Persian UI (e.g. "Tehran" -> "تهران").
+        val m = LinkedHashMap<String, String>()
+        for ((fa, en) in cityEnMap) {
+            val cleanFa = fa.substringBefore(" (")
+            if (en !in m) m[en] = cleanFa
+        }
+        m
+    }
+
+    private val cityKuMap: Map<String, String> = mapOf(
+        "تهران" to "تاران", "سنندج" to "سنە", "کرمانشاه" to "کرماشان",
+        "ارومیه" to "ورمێ", "مهاباد" to "مەهاباد", "مشهد" to "مەشهەد"
+    )
+
+    /** Canonical stored name is Persian (web parity, province matching). */
+    fun canonicalCity(city: String): String = cityFaMap[city.trim()] ?: city.trim()
+
+    fun translateCity(city: String, lang: String): String {
+        val fa = canonicalCity(city)
+        return when (lang) {
+            "en" -> cityEnMap[fa] ?: cityEnMap[city] ?: city
+            "ku" -> cityKuMap[fa] ?: fa
+            else -> fa
+        }
+    }
+
+    fun provinceOf(city: String): String? = cityToProvince[canonicalCity(city)]
 
     val cityToProvince: Map<String, String> = mapOf(
         "تهران" to "تهران",
