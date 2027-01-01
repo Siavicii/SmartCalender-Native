@@ -79,8 +79,19 @@ fun MarketScreen(vm: SmartCalViewModel, pal: WebPalette) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
+        item(key = "mkt_layout_bar", contentType = "layout_edit") {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                FChip(pal, if (vm.layoutEditMode) tr(vm.lang, "✅ ذخیره چیدمان", "✅ پاشەکەوت", "✅ Done") else tr(vm.lang, "🔀 چیدمان کارت‌ها", "🔀 ڕێکخستنی کارتەکان", "🔀 Card layout"), vm.layoutEditMode) { vm.updateLayoutEditMode(!vm.layoutEditMode) }
+                if (vm.layoutEditMode) FChip(pal, tr(vm.lang, "♻️ پیش‌فرض", "♻️ بنەڕەتی", "♻️ Reset"), false) { vm.resetCardOrder() }
+            }
+        }
+        vm.cardOrderMkt.forEach { cardId ->
+        item(key = cardId, contentType = cardId) {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (vm.layoutEditMode) CardMoveBar(vm = vm, pal = pal, group = "mkt", cardId = cardId)
+            when (cardId) {
+            "mktRatesCard" -> {
         // 1) Live Rates Card
-        item(key = "mkt_rates_card", contentType = "mkt_rates") {
             WebCard(pal = pal, cascadeIndex = 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -175,8 +186,9 @@ fun MarketScreen(vm: SmartCalViewModel, pal: WebPalette) {
             }
         }
 
-        // 2) 3-Tab Pro Suite Card (#mktProSuiteCard: Portfolio + Price Alerts + Converter)
-        item(key = "mkt_pro_suite", contentType = "mkt_pro") {
+            }
+            else -> {
+        // 2) 3-Tab Pro Suite Card
             WebCard(pal = pal, cascadeIndex = 1) {
                 Text(
                     text = "💼 ${tr(vm.lang, "استودیو حرفه‌ای مدیریت دارایی", "ئامرازە پیشەییەکانی سامان", "Pro Asset Management Suite")}",
@@ -199,6 +211,10 @@ fun MarketScreen(vm: SmartCalViewModel, pal: WebPalette) {
                     else -> RateConverterProTab(vm = vm, pal = pal, assets = tomanAssets)
                 }
             }
+            }
+            }
+          }
+        }
         }
     }
 }
@@ -939,6 +955,26 @@ fun FalScreen(vm: SmartCalViewModel, pal: WebPalette) {
                         }
                     }
                 }
+            }
+        }
+        item(key = "hafez_card", contentType = "hafez") {
+            var roll by rememberSaveable { mutableIntStateOf(0) }
+            val verses = listOf(
+                "الا یا ایها الساقی ادر کاسا و ناولها / که عشق آسان نمود اول ولی افتاد مشکل‌ها",
+                "صلاح کار کجا و من خراب کجا / ببین تفاوت ره کز کجاست تا به کجا",
+                "دوش وقت سحر از غصه نجاتم دادند / و اندر آن ظلمت شب آب حیاتم دادند",
+                "یوسف گمگشته بازآید به کنعان غم مخور / کلبه احزان شود روزی گلستان غم مخور",
+                "حافظا علم و ادب ورز که در مجلس شاه / هر که را نیست ادب لایق صحبت نشود",
+                "رسید مژده که ایام غم نخواهد ماند / چنان نماند و چنین نیز هم نخواهد ماند",
+                "در ازل پرتو حسنت ز تجلی دم زد / عشق پیدا شد و آتش به همه عالم زد",
+                "ساقیا برخیز و درده جام را / خاک بر سر کن غم ایام را"
+            )
+            val idx = dailyFalIndex("hafez-${today.year}-${today.month}-${today.day}", verses.size)
+            WebCard(pal = pal, cascadeIndex = 2) {
+                Text("📜 ${tr(vm.lang, "فال حافظ", "فاڵی حافز", "Hafez Omen")}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.txt)
+                Text(verses[(idx + roll) % verses.size], fontSize = 13.5.sp, color = pal.txt, lineHeight = 22.sp)
+                Text(tr(vm.lang, "دیوان حافظ (بیت برگزیده امروز)", "دیوانی حافز", "Divan of Hafez (today's verse)"), fontSize = 11.5.sp, color = pal.sec)
+                IBnt(pal = pal, text = tr(vm.lang, "فال دوباره", "فاڵی دووبارە", "Draw again"), primary = true) { roll++ }
             }
         }
     }
