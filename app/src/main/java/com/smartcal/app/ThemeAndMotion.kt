@@ -91,7 +91,6 @@ import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -312,13 +311,10 @@ fun resolveAppPalette(
     systemSync: Boolean
 ): WebPalette {
     val darkOnly = effectiveStyle in listOf("cyber", "amoled", "yalda", "glassdark", "brutal")
-    // An explicit Light/Dark choice by the user always wins, even for
-    // dark-designed styles; otherwise the theme-mode control feels dead.
-    val dark = when {
+    val dark = darkOnly || when {
+        systemSync -> sysDark
         themeMode == "dark" -> true
         themeMode == "light" -> false
-        systemSync -> sysDark
-        darkOnly -> true
         else -> sysDark
     }
     val festive = effectiveStyle in listOf("nowruz", "christmas", "yalda", "birthday", "glassdark", "brutal")
@@ -331,7 +327,7 @@ fun resolveAppPalette(
             onPri = dyn.onPrimary
         )
     }
-    // Accent choice applies on festive styles too (was silently ignored).
+    if (festive) return base
     val acc = accentPairs[accentIdx.coerceIn(0, 5)].let { if (base.dark) it.second else it.first }
     return base.copy(pri = acc, priBg = acc.copy(alpha = 0.15f))
 }
@@ -898,7 +894,6 @@ fun IBnt(
     onClick: () -> Unit
 ) {
     val view = LocalView.current
-    val hapticCtx = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     val rad = when (pal.ui) {
         "ios26" -> 999
@@ -926,7 +921,7 @@ fun IBnt(
                 else Modifier.border(1.dp, if (primary) pal.pri else pal.brd, shape)
             )
             .clickable(interactionSource = interaction, indication = null) {
-                Haptics.tick(hapticCtx, view)
+                try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
                 onClick()
             }
             .padding(horizontal = if (bar) 7.dp else 9.dp)
@@ -957,7 +952,6 @@ fun Seg(
     onSelect: (Int) -> Unit
 ) {
     val view = LocalView.current
-    val hapticCtx = LocalContext.current
     val pill = pal.ui in listOf("ios26", "android17")
     val outerShape = RoundedCornerShape(if (pill) 999.dp else 11.dp)
     Row(
@@ -987,7 +981,7 @@ fun Seg(
                     .clip(RoundedCornerShape(if (pill) 999.dp else 8.dp))
                     .background(bg)
                     .clickable(interactionSource = interaction, indication = null) {
-                        Haptics.tick(hapticCtx, view)
+                        try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
                         onSelect(i)
                     }
                     .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1015,7 +1009,6 @@ fun FChip(
     onClick: () -> Unit
 ) {
     val view = LocalView.current
-    val hapticCtx = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
@@ -1024,7 +1017,7 @@ fun FChip(
             .background(if (active) pal.pri else pal.sub)
             .border(1.dp, if (active) pal.pri else pal.brd, RoundedCornerShape(99.dp))
             .clickable(interactionSource = interaction, indication = null) {
-                Haptics.tick(hapticCtx, view)
+                try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
                 onClick()
             }
             .padding(horizontal = 10.dp, vertical = 5.dp),
