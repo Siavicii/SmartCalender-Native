@@ -13,14 +13,18 @@ android {
         applicationId = "com.smartcal.app.nativeproto"
         minSdk = 24
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.0.1"
+        versionCode = 7
+        versionName = "2.0.2"
     }
 
     signingConfigs {
         create("release") {
             val ksFile = file("smartcal-release.jks")
-            if (ksFile.exists() && !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank()) {
+            if (ksFile.exists() &&
+                !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
+                !System.getenv("KEY_ALIAS").isNullOrBlank() &&
+                !System.getenv("KEY_PASSWORD").isNullOrBlank()
+            ) {
                 storeFile = ksFile
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
@@ -44,13 +48,27 @@ android {
                 !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
                 !System.getenv("KEY_ALIAS").isNullOrBlank() &&
                 !System.getenv("KEY_PASSWORD").isNullOrBlank()
-            if (!hasReleaseSigning) {
-                // Loud warning, not a silent fallback: without the release
-                // keystore/secrets this APK is DEBUG-signed and cannot update
-                // a properly signed install. Register KEYSTORE_BASE64,
-                // KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD in GitHub
-                // Actions secrets to ship a real release signature.
-                logger.warn("SmartCal: WARNING release signing secrets missing; APK will be DEBUG-signed")
+            // No debug fallback for a real release build: assembling or
+            // bundling the release APK without the release keystore/secrets
+            // FAILS instead of silently shipping a DEBUG-signed APK.
+            // Register KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and
+            // KEY_PASSWORD in GitHub Actions secrets (CI decodes the
+            // keystore to app/smartcal-release.jks). Lint/unit-test runs,
+            // which produce no APK and run without the secrets in CI, only
+            // configure the variant and are not blocked.
+            val assemblingRelease = gradle.startParameter.taskNames.any { task ->
+                val name = task.substringAfterLast(':').lowercase()
+                name.contains("assemblerelease") ||
+                    name.contains("bundlerelease") ||
+                    name.contains("packagerelease") ||
+                    name == "assemble" || name == "bundle" || name == "build"
+            }
+            if (!hasReleaseSigning && assemblingRelease) {
+                throw GradleException(
+                    "SmartCal: release signing secrets missing " +
+                        "(app/smartcal-release.jks + KEYSTORE_PASSWORD + KEY_ALIAS + KEY_PASSWORD). " +
+                        "Refusing to build a DEBUG-signed release APK."
+                )
             }
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
