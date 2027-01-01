@@ -157,26 +157,6 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     var fullscreenCal by mutableStateOf(false)
         private set
 
-    var cardOrderCal by mutableStateOf(DEFAULT_CAL_CARDS)
-        private set
-    var cardOrderMkt by mutableStateOf(DEFAULT_MKT_CARDS)
-        private set
-    var layoutEditMode by mutableStateOf(false)
-        private set
-    var updateInfo by mutableStateOf<UpdateInfo?>(null)
-        private set
-    var updateChecking by mutableStateOf(false)
-        private set
-    var updateDismissedVersion by mutableStateOf("")
-        private set
-    val currentVersion: String get() = BuildConfig.VERSION_NAME
-    fun checkForUpdate(manual: Boolean) {}
-    fun dismissUpdate() { updateInfo = null }
-    private fun maybeAutoCheckUpdate() {}
-    fun setLayoutEditMode(on: Boolean) { layoutEditMode = on }
-    fun moveCard(group: String, id: String, dir: Int) {}
-    fun resetCardOrder() {}
-
     var monthAnimDir by mutableIntStateOf(1)
         private set
 
@@ -300,7 +280,6 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
             }
             syncWidgetsAndIcon(deferIcon = true)
             launch { refreshWeather() }
-            maybeAutoCheckUpdate()
             launch { refreshMarket() }
             launch { refreshDailyFalSilently() }
             launch { refreshHolidaysSilently() }
