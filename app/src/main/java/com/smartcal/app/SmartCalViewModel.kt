@@ -384,7 +384,6 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
                     savedCities = loadedCustomCities
                 }
             }
-            initExtras()
             syncWidgetsAndIcon(deferIcon = true)
             launch { refreshWeather() }
             maybeAutoCheckUpdate()
