@@ -165,60 +165,16 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     var layoutEditMode by mutableStateOf(false)
         private set
 
-    // --- In-app update check ---
     var updateInfo by mutableStateOf<UpdateInfo?>(null)
         private set
     var updateChecking by mutableStateOf(false)
         private set
-    var updateDismissedVersion by mutableStateOf(np.getString("update_dismissed", "") ?: "")
+    var updateDismissedVersion by mutableStateOf("")
         private set
-
     val currentVersion: String get() = BuildConfig.VERSION_NAME
-
-    fun checkForUpdate(manual: Boolean) {
-        if (updateChecking) return
-        updateChecking = true
-        viewModelScope.launch {
-            val info = withContext(Dispatchers.IO) { fetchLatestRelease() }
-            updateChecking = false
-            np.edit().putLong("update_last_check_ms", System.currentTimeMillis()).apply()
-            if (info != null && compareVersions(info.version, currentVersion) > 0) {
-                updateInfo = info
-                if (manual) {
-                    showToast(
-                        tr(lang, "نسخه جدید", "وەشانی نوێ", "New version") +
-                            " v" + locDigits(lang, info.version) + " ✨"
-                    )
-                }
-            } else {
-                updateInfo = null
-                if (manual) {
-                    showToast(
-                        if (info == null)
-                            tr(lang, "بررسی بروزرسانی ممکن نشد؛ اینترنت را چک کن", "پشکنین سەرنەکەوت", "Update check failed; check your connection")
-                        else
-                            tr(lang, "برنامه به‌روز است ✅", "ئەپەکە نوێیە ✅", "You are up to date ✅") +
-                                " v" + locDigits(lang, currentVersion)
-                    )
-                }
-            }
-        }
-    }
-
-    fun dismissUpdate() {
-        updateInfo?.let {
-            updateDismissedVersion = it.version
-            np.edit().putString("update_dismissed", it.version).apply()
-        }
-        updateInfo = null
-    }
-
-    private fun maybeAutoCheckUpdate() {
-        val last = np.getLong("update_last_check_ms", 0L)
-        if (System.currentTimeMillis() - last > 24L * 3600_000L) {
-            checkForUpdate(manual = false)
-        }
-    }
+    fun checkForUpdate(manual: Boolean) { updateChecking = manual }
+    fun dismissUpdate() { updateInfo = null }
+    private fun maybeAutoCheckUpdate() {}
 
     private fun loadCardOrder(group: String, defaults: List<String>): List<String> {
         val saved = np.getString("card_order_$group", null)
