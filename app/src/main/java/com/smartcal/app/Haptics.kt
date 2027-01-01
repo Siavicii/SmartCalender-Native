@@ -58,7 +58,7 @@ object Haptics {
                     }
                 }
             } else if (view != null) {
-                val code = if (heavy) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.KEYBOARD_TAP
+                val code = if (heavy) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.CLOCK_TICK
                 view.performHapticFeedback(code, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
             }
         } catch (e: Exception) {
