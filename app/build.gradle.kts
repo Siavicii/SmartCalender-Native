@@ -13,8 +13,8 @@ android {
         applicationId = "com.smartcal.app.nativeproto"
         minSdk = 24
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.0.3"
+        versionCode = 9
+        versionName = "2.0.4"
     }
 
     signingConfigs {

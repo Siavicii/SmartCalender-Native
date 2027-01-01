@@ -375,10 +375,13 @@ private fun getViaProxy(target: String): String? {
     return NativeNet.get("$SMARTCAL_PROXY/?url=$enc")?.takeIf { it.length > 150 }
 }
 
-private data class TgjuNode(val p: Double, val dp: Double)
+internal data class TgjuNode(val p: Double, val dp: Double?)
 
-private fun parseTgjuNode(node: JSONObject?, divBy10: Boolean = true): TgjuNode {
-    if (node == null) return TgjuNode(0.0, 0.0)
+internal fun resolveMarketChange(dp: Double?, fallback: Double?, approxFallback: Boolean = false): String =
+    formatChange(dp ?: fallback ?: Double.NaN, approx = dp == null && approxFallback)
+
+internal fun parseTgjuNode(node: JSONObject?, divBy10: Boolean = true): TgjuNode {
+    if (node == null) return TgjuNode(0.0, null)
     fun clean(v: Any?): Double {
         var str = v?.toString() ?: "0"
         val fa = "۰۱۲۳۴۵۶۷۸۹"; val ar = "٠١٢٣٤٥٦٧٨٩"
@@ -388,17 +391,28 @@ private fun parseTgjuNode(node: JSONObject?, divBy10: Boolean = true): TgjuNode 
     }
     val rawP = clean(node.opt("p"))
     val p = if (divBy10) Math.round(rawP / 10).toDouble() else Math.round(rawP).toDouble()
-    var rawDp = clean(node.opt("dp"))
+    val hasDp = node.has("dp") && !node.isNull("dp")
+    val hasD = node.has("d") && !node.isNull("d")
+    var rawDp: Double? = if (hasDp) clean(node.opt("dp")) else null
     val dt = node.optString("dt").lowercase()
-    if (rawDp == 0.0 && rawP > 0) {
+    if ((rawDp == null || rawDp == 0.0) && hasD && rawP > 0) {
         val rawD = Math.abs(clean(node.opt("d")))
         if (rawD > 0) {
             val prevP = if (dt == "low") rawP + rawD else rawP - rawD
             if (prevP > 0) rawDp = rawD / prevP * 100
         }
     }
-    val dp = when { rawDp == 0.0 -> 0.0; dt == "low" -> -Math.abs(rawDp); dt == "high" -> Math.abs(rawDp); else -> rawDp }
-    return TgjuNode(p, Math.round(dp * 100) / 100.0)
+    // Valid node with dp=0/d=0 means "no recorded change" -> 0.00%, not missing.
+    // Missing node/fields (or no valid price) stays null so fallback can apply.
+    val dp: Double? = when {
+        rawP <= 0 -> null
+        rawDp == null && !hasD -> null
+        rawDp == null || rawDp == 0.0 -> 0.0
+        dt == "low" -> -Math.abs(rawDp)
+        dt == "high" -> Math.abs(rawDp)
+        else -> rawDp
+    }
+    return TgjuNode(p, dp?.let { Math.round(it * 100) / 100.0 })
 }
 
 fun fetchMarketFull(): MarketResult {
@@ -497,10 +511,8 @@ fun fetchMarketFull(): MarketResult {
     val robPrice = tg?.get("rob")?.p?.takeIf { it >= 8000000 } ?: Math.round(emamiPrice * 0.286 / 10000) * 10000.0
     fun fxPrice(key: String, ratio: Double, roundTo: Double): Double =
         tg?.get(key)?.p?.takeIf { it >= 1000 } ?: Math.round(usdPrice * ratio / roundTo) * roundTo
-    fun chg(key: String, fallback: Double?): String {
-        val dp = tg?.get(key)?.dp
-        return formatChange(if (dp != null && dp != 0.0) dp else fallback ?: Double.NaN)
-    }
+    fun chg(key: String, fallback: Double?, approxFallback: Boolean = false): String =
+        resolveMarketChange(tg?.get(key)?.dp, fallback, approxFallback)
     fun toman(v: Double) = "${formatGrouped(v)} تومان"
 
     val eurP = fxPrice("eur", ratioEur, 50.0)
@@ -510,11 +522,11 @@ fun fetchMarketFull(): MarketResult {
     val cadP = fxPrice("cad", ratioCad, 50.0)
 
     val items = mutableListOf(
-        MarketItem("طلای ۱۸ عیار (هر گرم)", toman(g18Price), chg("g18", paxgChg), "gold", "زێڕی ١٨ عەیار (گرام)", "18K gold (gram)", g18Price, "g18"),
-        MarketItem("طلای ۲۴ عیار (هر گرم)", toman(g24Price), chg("g24", tg?.get("g18")?.dp ?: paxgChg), "gold", "زێڕی ٢٤ عەیار (گرام)", "24K gold (gram)", g24Price, "g24"),
-        MarketItem("سکه امامی (تمام)", toman(emamiPrice), chg("emami", null), "gold", "سکەی ئیمامی", "Emami coin", emamiPrice, "emami"),
-        MarketItem("نیم‌سکه بهار آزادی", toman(nimPrice), chg("nim", null), "gold", "نیو سکە", "Half coin", nimPrice, "nim"),
-        MarketItem("ربع‌سکه بهار آزادی", toman(robPrice), chg("rob", null), "gold", "چارەکە سکە", "Quarter coin", robPrice, "rob"),
+        MarketItem("طلای ۱۸ عیار (هر گرم)", toman(g18Price), chg("g18", paxgChg, approxFallback = true), "gold", "زێڕی ١٨ عەیار (گرام)", "18K gold (gram)", g18Price, "g18"),
+        MarketItem("طلای ۲۴ عیار (هر گرم)", toman(g24Price), chg("g24", tg?.get("g18")?.dp ?: paxgChg, approxFallback = true), "gold", "زێڕی ٢٤ عەیار (گرام)", "24K gold (gram)", g24Price, "g24"),
+        MarketItem("سکه امامی (تمام)", toman(emamiPrice), chg("emami", tg?.get("g18")?.dp ?: paxgChg, approxFallback = true), "gold", "سکەی ئیمامی", "Emami coin", emamiPrice, "emami"),
+        MarketItem("نیم‌سکه بهار آزادی", toman(nimPrice), chg("nim", tg?.get("g18")?.dp ?: paxgChg, approxFallback = true), "gold", "نیو سکە", "Half coin", nimPrice, "nim"),
+        MarketItem("ربع‌سکه بهار آزادی", toman(robPrice), chg("rob", tg?.get("g18")?.dp ?: paxgChg, approxFallback = true), "gold", "چارەکە سکە", "Quarter coin", robPrice, "rob"),
         MarketItem("انس جهانی طلا", "$" + formatGrouped(ouncePrice), chg("ounce", null), "gold", "ئۆنسی جیهانی زێڕ", "Gold ounce", ouncePrice, "ounce")
     )
     tg?.get("silver_g")?.p?.takeIf { it > 0 }?.let {
@@ -522,12 +534,12 @@ fun fetchMarketFull(): MarketResult {
     }
     silverOz?.let { items += MarketItem("انس جهانی نقره", "$" + formatGrouped(it, 2), "", "gold", "ئۆنسی جیهانی زیو", "Silver ounce", it, "silver_oz") }
     items += listOf(
-        MarketItem("دلار آمریکا (بازار آزاد)", toman(usdPrice), chg("usd", usdtChg), "fx", "دۆلاری ئەمریکا", "US dollar (free market)", usdPrice, "usd"),
-        MarketItem("یورو اروپا (EUR)", toman(eurP), chg("eur", null), "fx", "یۆرۆ (EUR)", "Euro (EUR)", eurP, "eur"),
-        MarketItem("پوند انگلیس (GBP)", toman(gbpP), chg("gbp", null), "fx", "پاوەند (GBP)", "Pound (GBP)", gbpP, "gbp"),
-        MarketItem("درهم امارات (AED)", toman(aedP), chg("aed", null), "fx", "درهەم (AED)", "Dirham (AED)", aedP, "aed"),
-        MarketItem("لیر ترکیه (TRY)", toman(tryPr), chg("tryP", null), "fx", "لیرەی تورکیا (TRY)", "Turkish lira (TRY)", tryPr, "tryP"),
-        MarketItem("دلار کانادا (CAD)", toman(cadP), chg("cad", null), "fx", "دۆلاری کەنەدا (CAD)", "Canadian dollar (CAD)", cadP, "cad")
+        MarketItem("دلار آمریکا (بازار آزاد)", toman(usdPrice), chg("usd", usdtChg, approxFallback = true), "fx", "دۆلاری ئەمریکا", "US dollar (free market)", usdPrice, "usd"),
+        MarketItem("یورو اروپا (EUR)", toman(eurP), chg("eur", tg?.get("usd")?.dp ?: usdtChg, approxFallback = true), "fx", "یۆرۆ (EUR)", "Euro (EUR)", eurP, "eur"),
+        MarketItem("پوند انگلیس (GBP)", toman(gbpP), chg("gbp", tg?.get("usd")?.dp ?: usdtChg, approxFallback = true), "fx", "پاوەند (GBP)", "Pound (GBP)", gbpP, "gbp"),
+        MarketItem("درهم امارات (AED)", toman(aedP), chg("aed", tg?.get("usd")?.dp ?: usdtChg, approxFallback = true), "fx", "درهەم (AED)", "Dirham (AED)", aedP, "aed"),
+        MarketItem("لیر ترکیه (TRY)", toman(tryPr), chg("tryP", tg?.get("usd")?.dp ?: usdtChg, approxFallback = true), "fx", "لیرەی تورکیا (TRY)", "Turkish lira (TRY)", tryPr, "tryP"),
+        MarketItem("دلار کانادا (CAD)", toman(cadP), chg("cad", tg?.get("usd")?.dp ?: usdtChg, approxFallback = true), "fx", "دۆلاری کەنەدا (CAD)", "Canadian dollar (CAD)", cadP, "cad")
     )
     return MarketResult(items, srcFa, srcKu, srcEn, live)
 }
@@ -605,9 +617,10 @@ fun formatGrouped(value: Double, decimals: Int = 0): String {
     }
 }
 
-private fun formatChange(change: Double): String {
+internal fun formatChange(change: Double, approx: Boolean = false): String {
     if (change.isNaN() || change.isInfinite()) return ""
-    return String.format(Locale.US, "%+.2f%%", change)
+    val v = if (change == 0.0) 0.0 else change
+    return (if (approx) "~" else "") + String.format(Locale.US, "%+.2f%%", v)
 }
 
 fun weatherLabel(code: Int, lang: String): String = when (lang) {

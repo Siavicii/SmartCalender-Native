@@ -256,7 +256,7 @@ private fun MarketAssetRow(vm: SmartCalViewModel, pal: WebPalette, item: MarketI
             )
             if (item.change.isNotBlank()) {
                 Text(
-                    text = item.change.replace("%", "").toDoubleOrNull()?.let { locPercent(vm.lang, it) }
+                    text = item.change.replace("%", "").removePrefix("~").toDoubleOrNull()?.let { locPercent(vm.lang, it, approx = item.change.startsWith("~")) }
                         ?: locDigits(vm.lang, item.change),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -301,7 +301,7 @@ private fun PortfolioProTab(vm: SmartCalViewModel, pal: WebPalette, assets: List
         if (totalToman <= 0.0) 0.0
         else {
             val sum = rows.sumOf { r ->
-                val chgNum = byIco[r.ico]?.change?.replace("%", "")?.toDoubleOrNull() ?: 0.0
+                val chgNum = byIco[r.ico]?.change?.replace("%", "")?.removePrefix("~")?.toDoubleOrNull() ?: 0.0
                 r.valueToman * chgNum
             }
             sum / totalToman

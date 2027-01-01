@@ -428,7 +428,7 @@ fun locYear(lang: String, year: Int): String = locDigits(lang, year.toString())
  * using bidi isolates so Android does not flip it to ٪۰٫۴۳+ .
  * en -> +0.43%.
  */
-fun locPercent(lang: String, value: Double, decimals: Int = 2): String {
+fun locPercent(lang: String, value: Double, decimals: Int = 2, approx: Boolean = false): String {
     val sign = if (value < 0) "-" else "+"
     val abs = kotlin.math.abs(value)
     val num = locNum(lang, (abs * 100).let { kotlin.math.round(it) / 100.0 })
@@ -438,7 +438,8 @@ fun locPercent(lang: String, value: Double, decimals: Int = 2): String {
         locDigits(lang, raw).replace('.', if (lang == "en") '.' else '٫')
     } else num
     val pct = if (lang == "en") "%" else "٪"
-    return if (lang == "en") "$sign$fixed$pct" else "\u2066$sign$fixed$pct\u2069"
+    val pre = if (approx) "~" else ""
+    return if (lang == "en") "$pre$sign$fixed$pct" else "\u2066$pre$sign$fixed$pct\u2069"
 }
 
 fun localizedFontChoices(lang: String): List<Pair<String, String>> = listOf(
