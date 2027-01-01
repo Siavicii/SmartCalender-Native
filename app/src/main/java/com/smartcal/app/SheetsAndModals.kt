@@ -294,7 +294,8 @@ private fun CompactSwitchRow(
 @Composable
 fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Unit) {
     val ctx = LocalContext.current
-    var statusNotif by remember { mutableStateOf(IconUpdater.isStatusNotifEnabled(ctx)) }
+    var statusNotif by remember { mutableStateOf(IconUpdater.isStatusNotifActuallyOn(ctx)) }
+    var notifNeedsPerm by remember { mutableStateOf(IconUpdater.isStatusNotifEnabled(ctx) && !IconUpdater.notificationsActuallyEnabled(ctx)) }
     var notifCals by remember { mutableStateOf(IconUpdater.getStatusNotifCalendars(ctx).toSet()) }
     var showNotifRationale by remember { mutableStateOf(false) }
 
@@ -304,8 +305,12 @@ fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Un
     ) { isGranted ->
         if (isGranted) {
             statusNotif = true
+            notifNeedsPerm = false
             IconUpdater.setStatusNotifEnabled(ctx, true)
         } else {
+            statusNotif = false
+            notifNeedsPerm = true
+            IconUpdater.setStatusNotifEnabled(ctx, false)
             val act = ctx as? Activity
             if (Build.VERSION.SDK_INT >= 33 && act != null &&
                 !ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.POST_NOTIFICATIONS)
@@ -362,6 +367,7 @@ fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Un
         ) { enable ->
             if (!enable) {
                 statusNotif = false
+                notifNeedsPerm = false
                 IconUpdater.setStatusNotifEnabled(ctx, false)
             } else if (Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -374,7 +380,23 @@ fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Un
                 }
             } else {
                 statusNotif = true
+                notifNeedsPerm = false
                 IconUpdater.setStatusNotifEnabled(ctx, true)
+            }
+        }
+        if (notifNeedsPerm) {
+            Column(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(pal.priBg).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = tr(vm.lang, "مجوز اعلان داده نشده؛ برای نمایش تاریخ در نوار وضعیت مجوز اعلان را تایید کنید.", "ئاگادارکردنەوە پێویستی بە مۆڵەتە.", "Notification permission is not granted; allow notifications to show the date in the status bar."),
+                    fontSize = 11.8.sp, color = pal.txt
+                )
+                IBnt(pal, tr(vm.lang, "تایید مجوز اعلان", "پەسەندکردن", "Grant Permission"), primary = true) {
+                    if (Build.VERSION.SDK_INT >= 33) notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
         }
         if (showNotifRationale && Build.VERSION.SDK_INT >= 33) {

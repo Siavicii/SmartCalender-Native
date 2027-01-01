@@ -1,6 +1,8 @@
 package com.smartcal.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.util.Log
@@ -11,6 +13,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.app.ActivityCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,6 +78,19 @@ class NativeMainActivity : ComponentActivity() {
         try {
             IconUpdater.scheduleNextMidnight(this)
             IconUpdater.refreshStatusDateNotificationIfEnabled(this)
+            // First run: status notification defaults ON, so ask for the
+            // Android 13+ permission once instead of silently doing nothing.
+            val prefs = getSharedPreferences("smartcal_icon_prefs", MODE_PRIVATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                IconUpdater.isStatusNotifEnabled(this) &&
+                !IconUpdater.hasNotificationPermission(this) &&
+                !prefs.getBoolean("notif_perm_requested", false)
+            ) {
+                prefs.edit().putBoolean("notif_perm_requested", true).apply()
+                ActivityCompat.requestPermissions(
+                    this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 6202
+                )
+            }
         } catch (e: Exception) {
             Log.w("SmartCal", "icon/status-date init failed", e)
         }
@@ -83,6 +99,21 @@ class NativeMainActivity : ComponentActivity() {
             val vm: SmartCalViewModel = viewModel()
             vmRef = vm
             SmartCalNativeRoot(activity = this, vm = vm)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 6202) {
+            val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                IconUpdater.setStatusNotifEnabled(this, true)
+            } else {
+                // Keep switch honest: no permission -> not actually on.
+                IconUpdater.setStatusNotifEnabled(this, false)
+            }
         }
     }
 

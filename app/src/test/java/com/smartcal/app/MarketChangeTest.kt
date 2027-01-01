@@ -23,6 +23,13 @@ class MarketChangeTest {
         assertEquals(-0.32, parseTgjuNode(JSONObject("""{"p":"2949400","d":"9500","dp":"0.32","dt":"low"}""")).dp!!, 0.001)
         assertEquals("+0.02%", resolveMarketChange(0.02, null))
     }
+    @Test fun firstRunNotificationStateIsHonest() {
+        // Default pref ON + no permission on first run must not show ON.
+        assertEquals(StatusNotifUiState.NEEDS_PERMISSION, statusNotifUiState(true, false, false))
+        assertEquals(StatusNotifUiState.ON, statusNotifUiState(true, true, true))
+        assertEquals(StatusNotifUiState.OFF, statusNotifUiState(false, true, true))
+        assertEquals(StatusNotifUiState.NEEDS_PERMISSION, statusNotifUiState(true, true, false))
+    }
     @Test fun approxPercentLocalizes() {
         assertEquals("~+0.00%", locPercent("en", 0.0, approx = true))
         assertEquals(true, locPercent("fa", 0.0, approx = true).contains("~+۰٫۰۰٪"))

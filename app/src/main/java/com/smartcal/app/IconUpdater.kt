@@ -19,9 +19,17 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import java.util.Calendar
+
+enum class StatusNotifUiState { ON, OFF, NEEDS_PERMISSION }
+fun statusNotifUiState(prefEnabled: Boolean, permissionGranted: Boolean, notificationsEnabled: Boolean): StatusNotifUiState = when {
+    !prefEnabled -> StatusNotifUiState.OFF
+    permissionGranted && notificationsEnabled -> StatusNotifUiState.ON
+    else -> StatusNotifUiState.NEEDS_PERMISSION
+}
 
 object IconUpdater {
     const val ACTION_MIDNIGHT_UPDATE = "com.smartcal.app.ACTION_MIDNIGHT_ICON_UPDATE"
@@ -192,6 +200,18 @@ object IconUpdater {
 
     fun isStatusNotifEnabled(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_STATUS_NOTIF_ENABLED, true)
+
+    fun hasNotificationPermission(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+
+    fun notificationsActuallyEnabled(context: Context): Boolean =
+        hasNotificationPermission(context) && NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    /** Switch must reflect reality: default-on pref alone is not "on" without permission. */
+    fun isStatusNotifActuallyOn(context: Context): Boolean =
+        isStatusNotifEnabled(context) && notificationsActuallyEnabled(context)
 
     fun cancelStatusDateNotification(context: Context) {
         try { (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(STATUS_NOTIF_ID) } catch (e: Exception) { Log.w("SmartCal", "IconUpdater.kt operation failed", e) }
