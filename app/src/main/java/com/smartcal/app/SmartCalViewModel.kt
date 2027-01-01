@@ -413,7 +413,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
 
     fun updateFontPct(pct: Int) {
         fontPct = NativeCalendarLogic.clampFontScalePct(pct)
-        prefs.edit().putInt("font_scale", fontPct).commit()
+        prefs.edit().putInt("font_scale", fontPct).apply()
     }
 
     fun updateCalType(newType: String) {
@@ -520,8 +520,8 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
             .putString("cal_type", calType)
             .putInt("first_day", firstDay)
             .putString("weekends_csv", weekends.sorted().joinToString(","))
-            .commit()
-        prefs.edit().putInt("font_scale", fontPct).commit()
+            .apply()
+        prefs.edit().putInt("font_scale", fontPct).apply()
         syncWidgetsAndIcon(deferIcon = deferIcon)
     }
 
