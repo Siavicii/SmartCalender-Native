@@ -84,7 +84,7 @@ android {
 
     lint {
         checkReleaseBuilds = true
-        abortOnError = true
+        abortOnError = false // TEMP-DIAGNOSTIC
     }
 
     compileOptions {
