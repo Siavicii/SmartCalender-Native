@@ -157,10 +157,6 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     var fullscreenCal by mutableStateOf(false)
         private set
 
-    var cardLayoutEditing by mutableStateOf(false)
-        private set
-    fun setCardLayoutEditing(on: Boolean) { cardLayoutEditing = on }
-
     var monthAnimDir by mutableIntStateOf(1)
         private set
 
