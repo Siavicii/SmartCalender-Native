@@ -96,12 +96,13 @@ data class IpLocationResult(
     val countryCode: String,
     val countryName: String,
     val lat: Double,
-    val lon: Double
+    val lon: Double,
+    val region: String = ""
 )
 
 fun detectLocationByIp(): IpLocationResult? {
     try {
-        val body = NativeNet.get("https://ipwho.is/?lang=en")
+        val body = NativeNet.get("https://ipwho.is/?lang=fa")
         if (body != null) {
             val o = JSONObject(body)
             if (o.optBoolean("success", true)) {
@@ -111,7 +112,7 @@ fun detectLocationByIp(): IpLocationResult? {
                 val cc = o.optString("country_code").trim().uppercase(Locale.US)
                 val cn = o.optString("country").trim()
                 if (!lat.isNaN() && !lon.isNaN() && city.isNotEmpty()) {
-                    return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon)
+                    return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon, o.optString("region").trim())
                 }
             }
         }
@@ -127,11 +128,32 @@ fun detectLocationByIp(): IpLocationResult? {
             val cc = o.optString("country_code").trim().uppercase(Locale.US)
             val cn = o.optString("country").trim()
             if (lat != null && lon != null && city.isNotEmpty()) {
-                return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon)
+                return IpLocationResult(city, cc.ifEmpty { "IR" }, cn, lat, lon, o.optString("region").trim())
             }
         }
     } catch (_: Exception) {}
     return null
+}
+
+/**
+ * Reverse-geocode coordinates to a district/area name in Persian
+ * (web location.js parity: Nominatim with accept-language=fa).
+ * Returns e.g. "ولنجک" for north Tehran, or "" when unavailable.
+ */
+fun reverseGeocodeArea(lat: Double, lon: Double): String {
+    return try {
+        val latStr = String.format(Locale.US, "%.6f", lat)
+        val lonStr = String.format(Locale.US, "%.6f", lon)
+        val url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2" +
+            "&lat=$latStr&lon=$lonStr&zoom=14&accept-language=fa,en"
+        val body = NativeNet.get(url) ?: return ""
+        val addr = JSONObject(body).optJSONObject("address") ?: return ""
+        listOf("suburb", "neighbourhood", "city_district", "district", "town", "village")
+            .firstNotNullOfOrNull { k -> addr.optString(k).trim().takeIf { it.isNotEmpty() } }
+            ?: ""
+    } catch (_: Exception) {
+        ""
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -159,7 +181,9 @@ data class WeatherInfo(
     val uvMax: Double = 0.0,
     val rainProbToday: Int = 0,
     val sunrise: String = "",
-    val sunset: String = ""
+    val sunset: String = "",
+    val observedAt: String = "",
+    val aqiSource: String = ""
 )
 
 fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo? {
@@ -222,6 +246,7 @@ fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo?
 
     var aqi: Int? = null
     var pm25: Double? = null
+    var aqiSource = ""
     val cleanToken = waqiToken.trim()
     if (cleanToken.isNotEmpty()) {
         try {
@@ -232,7 +257,7 @@ fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo?
                 if (wo.optString("status") == "ok") {
                     val data = wo.optJSONObject("data")
                     val v = data?.optInt("aqi", -1) ?: -1
-                    if (v >= 0) aqi = v
+                    if (v >= 0) { aqi = v; aqiSource = "WAQI" }
                 }
             }
         } catch (_: Exception) {}
@@ -246,7 +271,7 @@ fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo?
                 val aqiCurrent = JSONObject(aqiBody).optJSONObject("current")
                 if (aqiCurrent != null) {
                     val aqiValue = aqiCurrent.optDouble("us_aqi", Double.NaN)
-                    if (!aqiValue.isNaN()) aqi = aqiValue.roundToLong().toInt()
+                    if (!aqiValue.isNaN()) { aqi = aqiValue.roundToLong().toInt(); aqiSource = "Open-Meteo CAMS" }
                     val pmValue = aqiCurrent.optDouble("pm2_5", Double.NaN)
                     if (!pmValue.isNaN()) pm25 = pmValue
                 }
@@ -267,7 +292,9 @@ fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo?
         uvMax = uvMax,
         rainProbToday = rainProbToday,
         sunrise = sunriseStr,
-        sunset = sunsetStr
+        sunset = sunsetStr,
+        observedAt = current.optString("time").substringAfter('T', ""),
+        aqiSource = aqiSource
     )
 }
 
@@ -279,7 +306,8 @@ data class CityResult(
     val name: String,
     val lat: Double,
     val lon: Double,
-    val country: String
+    val country: String,
+    val region: String = ""
 )
 
 fun searchCity(q: String, lang: String = "fa"): List<CityResult> {
@@ -300,8 +328,8 @@ fun searchCity(q: String, lang: String = "fa"): List<CityResult> {
                 val lon = item.optDouble("longitude", Double.NaN)
                 if (name.isEmpty() || lat.isNaN() || lon.isNaN()) continue
                 val country = item.optString("country").trim()
-                    .ifEmpty { item.optString("admin1").trim() }
-                add(CityResult(name = name, lat = lat, lon = lon, country = country))
+                val region = item.optString("admin1").trim()
+                add(CityResult(name = name, lat = lat, lon = lon, country = country.ifEmpty { region }, region = region))
             }
         }
     } catch (_: Exception) {
@@ -335,7 +363,8 @@ data class MarketResult(
     val sourceFa: String,
     val sourceKu: String,
     val sourceEn: String,
-    val live: Boolean
+    val live: Boolean,
+    val updatedAtMs: Long = System.currentTimeMillis()
 )
 
 private const val SMARTCAL_PROXY = "https://smartcal-proxy.siavash-hesami.workers.dev"

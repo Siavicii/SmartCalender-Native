@@ -9,8 +9,13 @@ import kotlin.random.Random
 
 /**
  * 100% offline procedural PCM ambient soundscape synthesizer for the Focus Pomodoro Studio.
- * Supports: "off", "rain" (soft rain wash + stochastic droplets), "waves" (ocean surf LFO),
- * and "brown" (deep warm 1/f^2 focus noise). Zero audio asset size overhead.
+ * Three clearly different soundscapes (they previously shared one brown-noise
+ * base and sounded alike):
+ *  - "rain":  bright high-passed hiss + frequent short droplet patter, steady level.
+ *  - "waves": deep surf that swells and recedes on an ~9 s cycle with foam
+ *             noise at the crest and near-silence in the trough.
+ *  - "brown": deep warm 1/f^2 rumble only, no hiss, no patter, constant.
+ * Zero audio asset size overhead.
  */
 class OfflineSoundEngine {
     @Volatile
@@ -68,8 +73,13 @@ class OfflineSoundEngine {
             val chunk = ShortArray(1024)
             val rng = Random(System.nanoTime())
             var brown = 0.0
-            var lp = 0.0
+            var lp1 = 0.0
+            var lp2 = 0.0
+            var hpPrevIn = 0.0
+            var hpPrevOut = 0.0
             var dropEnv = 0.0
+            var dropTone = 0.0
+            var dropPhase = 0.0
             var phase = 0.0
             var fadeIn = 0.0
 
@@ -79,24 +89,40 @@ class OfflineSoundEngine {
                     fadeIn = (fadeIn + 0.00008).coerceAtMost(1.0)
                     val sample: Double = when (mode) {
                         "rain" -> {
-                            lp = lp * 0.82 + white * 0.18
-                            if (rng.nextDouble() < 0.0022) {
-                                dropEnv = rng.nextDouble(0.25, 0.55)
+                            // Bright wash: high-pass removes the rumble entirely.
+                            val hp = 0.92 * (hpPrevOut + white - hpPrevIn)
+                            hpPrevIn = white; hpPrevOut = hp
+                            lp1 = lp1 * 0.55 + hp * 0.45
+                            // Droplet patter: short pitched pings, several per second.
+                            if (rng.nextDouble() < 0.0016) {
+                                dropEnv = rng.nextDouble(0.35, 0.8)
+                                dropTone = rng.nextDouble(1400.0, 3400.0)
+                                dropPhase = 0.0
                             }
-                            dropEnv *= 0.985
-                            (lp * 0.32 + white * dropEnv * 0.28) * fadeIn
+                            dropEnv *= 0.9965
+                            dropPhase += 2.0 * PI * dropTone / sampleRate
+                            val ping = sin(dropPhase) * dropEnv * 0.35
+                            (lp1 * 0.30 + ping) * fadeIn
                         }
                         "waves" -> {
-                            brown = ((brown + 0.025 * white) / 1.025).coerceIn(-1.0, 1.0)
+                            // Surf: brown body + foam hiss, both gated by a slow
+                            // asymmetric swell (fast rise, long recede, quiet trough).
+                            brown = ((brown + 0.03 * white) / 1.03).coerceIn(-1.0, 1.0)
                             phase += (2.0 * PI * 0.11) / sampleRate
                             if (phase > 2.0 * PI) phase -= 2.0 * PI
-                            val swell = 0.22 + 0.78 * ((sin(phase) + 1.0) * 0.5)
-                            lp = lp * 0.90 + white * 0.10
-                            (brown * 0.42 * swell + lp * 0.12 * swell * swell) * fadeIn
+                            val cyc = (sin(phase) + 1.0) * 0.5
+                            val swell = cyc * cyc * (3.0 - 2.0 * cyc) // smoothstep
+                            val hp = 0.85 * (hpPrevOut + white - hpPrevIn)
+                            hpPrevIn = white; hpPrevOut = hp
+                            lp1 = lp1 * 0.80 + hp * 0.20
+                            val foam = lp1 * swell * swell * 0.55
+                            ((brown * 0.55 + foam) * (0.06 + 0.94 * swell)) * fadeIn
                         }
-                        else -> { // "brown" deep focus noise
-                            brown = ((brown + 0.02 * white) / 1.02).coerceIn(-1.0, 1.0)
-                            (brown * 0.46) * fadeIn
+                        else -> { // "brown" deep focus noise: rumble only, double low-pass
+                            brown = ((brown + 0.015 * white) / 1.015).coerceIn(-1.0, 1.0)
+                            lp1 = lp1 * 0.92 + brown * 0.08
+                            lp2 = lp2 * 0.92 + lp1 * 0.08
+                            (lp2 * 1.15) * fadeIn
                         }
                     }
                     chunk[i] = (sample.coerceIn(-0.95, 0.95) * Short.MAX_VALUE).toInt().toShort()

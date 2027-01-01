@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -167,7 +168,8 @@ fun SmartCalNativeRoot(
     MaterialTheme(colorScheme = colorScheme, typography = appTypography) {
         CompositionLocalProvider(
             LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
-            LocalDensity provides Density(LocalDensity.current.density, vm.fontPct / 100f)
+            LocalDensity provides Density(LocalDensity.current.density, vm.fontPct / 100f),
+            LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = font)
         ) {
             if (!vm.isPinUnlocked) {
                 PinLockOverlay(vm = vm, pal = pal)

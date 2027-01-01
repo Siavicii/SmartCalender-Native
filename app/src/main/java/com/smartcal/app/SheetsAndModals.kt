@@ -340,9 +340,10 @@ fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Un
             }
         }
         Text(tr(vm.lang, "روزهای تعطیل آخر هفته:", "پشووەکانی کۆتایی هەفتە:", "Weekend days:"), fontSize = 11.8.sp, color = pal.sec)
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             weekdaySat(vm.lang).forEachIndexed { idx, name ->
                 FChip(pal, name, idx in vm.weekends) { vm.toggleWeekendDay(idx) }
@@ -663,9 +664,9 @@ private fun UniversalDateConverterSection(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        val jLine = "📅 ${tr(vm.lang, "شمسی", "هەتاوی", "Jalali")}: $wd ${locNum(vm.lang, jRes.day)} ${jalaliMonth(vm.lang, jRes.month)} ${locNum(vm.lang, jRes.year)}"
-        val kLine = "🏔️ ${tr(vm.lang, "کوردی", "کوردی", "Kurdish")}: ${locNum(vm.lang, kuRes.third)} ${kurdishMonth(vm.lang, kuRes.second)} ${locNum(vm.lang, kuRes.first)}"
-        val gLine = "🌍 ${tr(vm.lang, "میلادی", "زایینی", "Gregorian")}: ${gRes.day} ${gregorianMonthNamesEn[(gRes.month - 1).coerceIn(0, 11)]} ${gRes.year}"
+        val jLine = "📅 ${tr(vm.lang, "شمسی", "هەتاوی", "Jalali")}: $wd ${locNum(vm.lang, jRes.day)} ${jalaliMonth(vm.lang, jRes.month)} ${locYear(vm.lang, jRes.year)}"
+        val kLine = "🏔️ ${tr(vm.lang, "کوردی", "کوردی", "Kurdish")}: ${locNum(vm.lang, kuRes.third)} ${kurdishMonth(vm.lang, kuRes.second)} ${locYear(vm.lang, kuRes.first)}"
+        val gLine = "🌍 ${tr(vm.lang, "میلادی", "زایینی", "Gregorian")}: ${locNum(vm.lang, gRes.day)} ${gregorianMonth(vm.lang, gRes.month)} ${locYear(vm.lang, gRes.year)}"
         Text(jLine, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
         Text(kLine, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
         Text(gLine, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.txt)
@@ -762,8 +763,8 @@ private fun ExactAgeSection(vm: SmartCalViewModel, pal: WebPalette) {
                 color = pal.pri
             )
             Text("📅 ${tr(vm.lang, "روز هفته تولد", "ڕۆژی لەدایکبوون", "Born on")}: $wd", fontSize = 12.5.sp, color = pal.txt)
-            Text("🌍 ${tr(vm.lang, "معادل میلادی", "زایینی", "Gregorian")}: ${stats.gregorianBirth.day} ${gregorianMonthNamesEn[(stats.gregorianBirth.month - 1).coerceIn(0, 11)]} ${stats.gregorianBirth.year}", fontSize = 12.5.sp, color = pal.txt)
-            Text("🏔️ ${tr(vm.lang, "معادل کوردی", "کوردی", "Kurdish")}: ${locNum(vm.lang, stats.kurdishBirth.third)} ${kurdishMonth(vm.lang, stats.kurdishBirth.second)} ${locNum(vm.lang, stats.kurdishBirth.first)}", fontSize = 12.5.sp, color = pal.txt)
+            Text("🌍 ${tr(vm.lang, "معادل میلادی", "زایینی", "Gregorian")}: ${locNum(vm.lang, stats.gregorianBirth.day)} ${gregorianMonth(vm.lang, stats.gregorianBirth.month)} ${locYear(vm.lang, stats.gregorianBirth.year)}", fontSize = 12.5.sp, color = pal.txt)
+            Text("🏔️ ${tr(vm.lang, "معادل کوردی", "کوردی", "Kurdish")}: ${locNum(vm.lang, stats.kurdishBirth.third)} ${kurdishMonth(vm.lang, stats.kurdishBirth.second)} ${locYear(vm.lang, stats.kurdishBirth.first)}", fontSize = 12.5.sp, color = pal.txt)
             Text("⏳ ${tr(vm.lang, "مانده تا تولد بعدی", "بۆ لەدایکبوونی داهاتوو", "Next birthday in")}: ${locNum(vm.lang, stats.daysUntilNextBirthday)} ${tr(vm.lang, "روز", "ڕۆژ", "days")}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = pal.grn)
             Text("⚡ ${tr(vm.lang, "کل عمر سپری‌شده", "کۆی تەمەن", "Total lived")}: ${locNum(vm.lang, stats.totalDays)} ${tr(vm.lang, "روز", "ڕۆژ", "days")} (${locNum(vm.lang, stats.totalHours)} ${tr(vm.lang, "ساعت", "کاتژمێر", "hrs")})", fontSize = 12.sp, color = pal.sec)
             Text("🔮 ${zodiacName(vm.lang, bm)} • ${animal.emoji} ${animal.label(vm.lang)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.pri)
@@ -987,8 +988,13 @@ fun CityPickerSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> 
             Text(tr(vm.lang, "در حال جستجو...", "گەڕان...", "Searching..."), fontSize = 12.sp, color = pal.sec)
         }
         onlineResults.forEach { r ->
-            IBnt(pal, "📍 ${r.name} — ${r.country}", Modifier.fillMaxWidth()) {
-                vm.selectCity(r.name, r.lat, r.lon, saveCustom = true)
+            IBnt(
+                pal,
+                "📍 ${r.name}" + if (r.region.isNotBlank()) " — ${r.region}" else "" +
+                    if (r.country.isNotBlank() && r.country != r.region) "، ${r.country}" else "",
+                Modifier.fillMaxWidth()
+            ) {
+                vm.selectCity(r.name, r.lat, r.lon, saveCustom = true, newRegion = r.region)
                 onClose()
             }
         }
