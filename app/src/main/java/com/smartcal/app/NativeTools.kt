@@ -475,3 +475,6 @@ fun localizedUiStyleName(id: String, lang: String): String = when (id) {
     "birthday" -> when (lang) { "en" -> "🎂 Birthday Party"; "ku" -> "🎂 جەژنی لەدایکبوون"; else -> "🎂 جشن تولد" }
     else -> id
 }
+
+val DEFAULT_CAL_CARDS = listOf("weatherCard", "prayerCard", "calCard", "dayDetailCard", "countdownCard", "monthEvCard")
+val DEFAULT_MKT_CARDS = listOf("mktRatesCard", "mktProCard")

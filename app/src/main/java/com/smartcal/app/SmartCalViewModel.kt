@@ -9,7 +9,6 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -118,7 +117,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         private set
     var systemSync by mutableStateOf(np.getBoolean("system_sync", false))
         private set
-    var hapticEnabled by mutableStateOf(np.getBoolean("haptic", true))
+    var hapticEnabled by mutableStateOf(np.getBoolean("haptic", true).also { Haptics.enabled = it })
         private set
     var showWorldDays by mutableStateOf(np.getBoolean("show_world_days", true))
         private set
@@ -157,6 +156,96 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         private set
     var fullscreenCal by mutableStateOf(false)
         private set
+
+    // --- Card reordering (web card-tools.js parity, persisted) ---
+    var cardOrderCal by mutableStateOf(loadCardOrder("cal", DEFAULT_CAL_CARDS))
+        private set
+    var cardOrderMkt by mutableStateOf(loadCardOrder("mkt", DEFAULT_MKT_CARDS))
+        private set
+    var layoutEditMode by mutableStateOf(false)
+        private set
+
+    // --- In-app update check ---
+    var updateInfo by mutableStateOf<UpdateInfo?>(null)
+        private set
+    var updateChecking by mutableStateOf(false)
+        private set
+    var updateDismissedVersion by mutableStateOf(np.getString("update_dismissed", "") ?: "")
+        private set
+
+    val currentVersion: String get() = BuildConfig.VERSION_NAME
+
+    fun checkForUpdate(manual: Boolean) {
+        if (updateChecking) return
+        updateChecking = true
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) { fetchLatestRelease() }
+            updateChecking = false
+            np.edit().putLong("update_last_check_ms", System.currentTimeMillis()).apply()
+            if (info != null && compareVersions(info.version, currentVersion) > 0) {
+                updateInfo = info
+                if (manual) {
+                    showToast(
+                        tr(lang, "نسخه جدید", "وەشانی نوێ", "New version") +
+                            " v" + locDigits(lang, info.version) + " ✨"
+                    )
+                }
+            } else {
+                updateInfo = null
+                if (manual) {
+                    showToast(
+                        if (info == null)
+                            tr(lang, "بررسی بروزرسانی ممکن نشد؛ اینترنت را چک کن", "پشکنین سەرنەکەوت", "Update check failed; check your connection")
+                        else
+                            tr(lang, "برنامه به‌روز است ✅", "ئەپەکە نوێیە ✅", "You are up to date ✅") +
+                                " v" + locDigits(lang, currentVersion)
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        updateInfo?.let {
+            updateDismissedVersion = it.version
+            np.edit().putString("update_dismissed", it.version).apply()
+        }
+        updateInfo = null
+    }
+
+    private fun maybeAutoCheckUpdate() {
+        val last = np.getLong("update_last_check_ms", 0L)
+        if (System.currentTimeMillis() - last > 24L * 3600_000L) {
+            checkForUpdate(manual = false)
+        }
+    }
+
+    private fun loadCardOrder(group: String, defaults: List<String>): List<String> {
+        val saved = np.getString("card_order_$group", null)
+            ?.split(",")?.map { it.trim() }?.filter { it in defaults }
+            .orEmpty()
+        return (saved + defaults.filter { it !in saved }).distinct()
+    }
+
+    fun setLayoutEditMode(on: Boolean) { layoutEditMode = on }
+
+    fun moveCard(group: String, id: String, dir: Int) {
+        val current = if (group == "mkt") cardOrderMkt else cardOrderCal
+        val idx = current.indexOf(id)
+        val target = idx + dir
+        if (idx < 0 || target !in current.indices) return
+        val next = current.toMutableList().apply {
+            removeAt(idx); add(target, id)
+        }
+        if (group == "mkt") cardOrderMkt = next else cardOrderCal = next
+        np.edit().putString("card_order_$group", next.joinToString(",")).apply()
+    }
+
+    fun resetCardOrder() {
+        cardOrderCal = DEFAULT_CAL_CARDS
+        cardOrderMkt = DEFAULT_MKT_CARDS
+        np.edit().remove("card_order_cal").remove("card_order_mkt").apply()
+    }
     var monthAnimDir by mutableIntStateOf(1)
         private set
 
@@ -175,7 +264,11 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         private set
 
     // --- Weather & City State ---
-    var city by mutableStateOf(np.getString("city", "تهران") ?: "تهران")
+    var city by mutableStateOf(
+        OccasionsCatalog.canonicalCity(np.getString("city", "تهران") ?: "تهران")
+    )
+        private set
+    var region by mutableStateOf(np.getString("region", "") ?: "")
         private set
     var lat by mutableDoubleStateOf(np.getFloat("lat", 35.6892f).toDouble())
         private set
@@ -200,6 +293,8 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     var marketLive by mutableStateOf(false)
         private set
     var marketLoading by mutableStateOf(false)
+        private set
+    var marketUpdatedAtMs by mutableLongStateOf(0L)
         private set
     var watchlistIds by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -274,6 +369,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
             }
             syncWidgetsAndIcon(deferIcon = true)
             launch { refreshWeather() }
+            maybeAutoCheckUpdate()
             launch { refreshMarket() }
             launch { refreshDailyFalSilently() }
             launch { refreshHolidaysSilently() }
@@ -302,14 +398,12 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun haptic(view: View?, heavy: Boolean = false) {
-        if (!hapticEnabled || view == null) return
+        if (!hapticEnabled) return
         val now = System.currentTimeMillis()
         if (now - lastHapticMs < 32L) return
         lastHapticMs = now
-        try {
-            val code = if (heavy) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.CLOCK_TICK
-            view.performHapticFeedback(code)
-        } catch (e: Exception) { Log.w("SmartCal", "SmartCalViewModel.kt operation failed", e) }
+        Haptics.enabled = hapticEnabled
+        Haptics.tick(appCtx, view, heavy)
     }
 
     // --- Privacy PIN ---
@@ -354,6 +448,12 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
 
     fun updateThemeMode(mode: String) {
         themeMode = mode
+        // Manual choice wins over Material You sync, which otherwise
+        // silently overrides theme mode and accent.
+        if (systemSync) {
+            systemSync = false
+            np.edit().putBoolean("system_sync", false).apply()
+        }
         persistCorePrefs(deferIcon = true)
     }
 
@@ -373,12 +473,16 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
 
     fun updateAccent(idx: Int) {
         accent = idx.coerceIn(0, 5)
+        if (systemSync) {
+            systemSync = false
+            np.edit().putBoolean("system_sync", false).apply()
+        }
         persistCorePrefs(deferIcon = true)
     }
 
     fun updateFontPct(pct: Int) {
         fontPct = NativeCalendarLogic.clampFontScalePct(pct)
-        prefs.edit().putInt("font_scale", fontPct).apply()
+        prefs.edit().putInt("font_scale", fontPct).commit()
     }
 
     fun updateCalType(newType: String) {
@@ -446,6 +550,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         autoFestive = newAutoFestive
         systemSync = newSystemSync
         hapticEnabled = newHaptic
+        Haptics.enabled = newHaptic
         showWorldDays = newShowWorldDays
         showOccasions = newShowOccasions
         np.edit()
@@ -484,8 +589,8 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
             .putString("cal_type", calType)
             .putInt("first_day", firstDay)
             .putString("weekends_csv", weekends.sorted().joinToString(","))
-            .apply()
-        prefs.edit().putInt("font_scale", fontPct).apply()
+            .commit()
+        prefs.edit().putInt("font_scale", fontPct).commit()
         syncWidgetsAndIcon(deferIcon = deferIcon)
     }
 
@@ -644,17 +749,26 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun selectCity(name: String, newLat: Double, newLon: Double, saveCustom: Boolean = false) {
+    fun selectCity(
+        rawName: String,
+        newLat: Double,
+        newLon: Double,
+        saveCustom: Boolean = false,
+        newRegion: String = ""
+    ) {
+        val name = OccasionsCatalog.canonicalCity(rawName)
         city = name
+        region = newRegion.ifBlank { OccasionsCatalog.provinceOf(name) ?: "" }
         lat = newLat
         lon = newLon
         np.edit()
             .putString("city", name)
+            .putString("region", region)
             .putFloat("lat", newLat.toFloat())
             .putFloat("lon", newLon.toFloat())
             .apply()
         if (saveCustom && OccasionsCatalog.presetCities.none { it.nameFa == name } && savedCities.none { it.nameFa == name }) {
-            val updated = savedCities + PresetCity(name, name, newLat, newLon)
+            val updated = savedCities + PresetCity(name, OccasionsCatalog.translateCity(name, "en"), newLat, newLon)
             savedCities = updated
             saveCustomCitiesToPrefs(updated)
         }
@@ -664,15 +778,21 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     fun detectMyLocationAndCountry(updateCityToo: Boolean = true) {
         viewModelScope.launch {
             showToast(tr(lang, "در حال تشخیص مکان از شبکه...", "دۆزینەوەی شوێن...", "Detecting location..."))
-            val geo = withContext(Dispatchers.IO) { detectLocationByIp() }
+            val geo = withContext(Dispatchers.IO) {
+                val g = detectLocationByIp()
+                if (g != null && updateCityToo) {
+                    val area = reverseGeocodeArea(g.lat, g.lon)
+                    if (area.isNotBlank()) g.copy(region = area) else g
+                } else g
+            }
             if (geo != null) {
                 if (OccasionsCatalog.countries.any { it.code == geo.countryCode }) {
                     updateCountryCode(geo.countryCode)
                 }
                 if (updateCityToo) {
-                    selectCity(geo.city, geo.lat, geo.lon, saveCustom = true)
+                    selectCity(geo.city, geo.lat, geo.lon, saveCustom = true, newRegion = geo.region)
                 }
-                showToast("📍 ${geo.city} (${geo.countryCode}) ✅")
+                showToast("📍 ${OccasionsCatalog.translateCity(geo.city, lang)} (${geo.countryCode}) ✅")
             } else {
                 showToast(tr(lang, "تشخیص خودکار مکان ناموفق بود", "سەرکەوتوو نەبوو", "Location detection failed"))
             }
@@ -720,6 +840,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
             marketSourceKu = res.sourceKu
             marketSourceEn = res.sourceEn
             marketLive = res.live
+            marketUpdatedAtMs = res.updatedAtMs
             marketLoading = false
             checkTriggeredPriceAlerts(res.items)
             syncMarketWidget()
@@ -1533,3 +1654,5 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         np.edit().putString("custom_cities_json", arr.toString()).apply()
     }
 }
+
+
