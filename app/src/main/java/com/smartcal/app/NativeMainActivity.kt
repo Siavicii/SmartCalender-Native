@@ -41,6 +41,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -204,10 +205,15 @@ fun SmartCalNativeRoot(
             LocalDensity provides Density(LocalDensity.current.density, vm.fontPct / 100f),
             LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = font)
         ) {
-            if (!vm.isPinUnlocked) {
-                PinLockOverlay(vm = vm, pal = pal)
-            } else {
-                SmartCalMainShell(vm = vm, pal = pal, isRtl = isRtl)
+            // Keying the whole tree by language forces every remembered
+            // label/month/digit to rebuild in the selected language;
+            // nothing can stay bilingual or in the previous language.
+            key(vm.lang) {
+                if (!vm.isPinUnlocked) {
+                    PinLockOverlay(vm = vm, pal = pal)
+                } else {
+                    SmartCalMainShell(vm = vm, pal = pal, isRtl = isRtl)
+                }
             }
         }
     }

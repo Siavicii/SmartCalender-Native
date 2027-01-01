@@ -462,6 +462,12 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         }
         setCalTypeInternal(syncedCal)
         persistCorePrefs(deferIcon = false)
+        // Clear stale-language surfaces and refetch language-dependent data.
+        toastJob?.cancel(); toastMessage = null
+        refreshWeather()
+        refreshMarket()
+        viewModelScope.launch { refreshDailyFalSilently() }
+        syncWidgetsAndIcon(deferIcon = false)
     }
 
     fun updateThemeMode(mode: String) {

@@ -30,6 +30,18 @@ class MarketChangeTest {
         assertEquals(StatusNotifUiState.OFF, statusNotifUiState(false, true, true))
         assertEquals(StatusNotifUiState.NEEDS_PERMISSION, statusNotifUiState(true, true, false))
     }
+    @Test fun languageSwitchRoundTripIsUniform() {
+        // fa -> ku -> en -> fa: labels and digits always follow selection.
+        assertEquals("بازار", tr("fa", "بازار", "بازاڕ", "Market"))
+        assertEquals("بازاڕ", tr("ku", "بازار", "بازاڕ", "Market"))
+        assertEquals("Market", tr("en", "بازار", "بازاڕ", "Market"))
+        assertEquals("بازار", tr("fa", "بازار", "بازاڕ", "Market"))
+        assertEquals("۱۴۰۵", locDigits("fa", "1405"))
+        assertEquals("1405", locDigits("en", "۱۴۰۵"))
+        assertEquals("۱۴۰۵", locDigits("fa", locDigits("en", "۱۴۰۵")))
+        assertEquals("January", gregorianMonth("en", 1))
+        assertEquals("ژانویه", gregorianMonth("fa", 1))
+    }
     @Test fun approxPercentLocalizes() {
         assertEquals("~+0.00%", locPercent("en", 0.0, approx = true))
         assertEquals(true, locPercent("fa", 0.0, approx = true).contains("~+۰٫۰۰٪"))
