@@ -243,7 +243,7 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         return (saved + defaults.filter { it !in saved }).distinct()
     }
 
-    fun setLayoutEditMode(on: Boolean) { layoutEditMode = on }
+    fun updateLayoutEditMode(on: Boolean) { layoutEditMode = on }
 
     fun moveCard(group: String, id: String, dir: Int) {
         val current = if (group == "mkt") cardOrderMkt else cardOrderCal

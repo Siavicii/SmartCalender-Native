@@ -286,7 +286,7 @@ fun CalendarScreen(
                         if (vm.layoutEditMode) tr(vm.lang, "✅ ذخیره چیدمان", "✅ پاشەکەوت", "✅ Done")
                         else tr(vm.lang, "🔀 چیدمان کارت‌ها", "🔀 ڕێکخستنی کارتەکان", "🔀 Card layout"),
                         vm.layoutEditMode
-                    ) { vm.setLayoutEditMode(!vm.layoutEditMode) }
+                    ) { vm.updateLayoutEditMode(!vm.layoutEditMode) }
                     if (vm.layoutEditMode) {
                         FChip(pal, tr(vm.lang, "♻️ پیش‌فرض", "♻️ بنەڕەتی", "♻️ Reset"), false) { vm.resetCardOrder() }
                     }
