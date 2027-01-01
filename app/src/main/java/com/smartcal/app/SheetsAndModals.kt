@@ -289,6 +289,7 @@ private fun CompactSwitchRow(
 // 2. Settings Sheet (Weekends, Status Notification, PIN Lock, Backup & WAQI)
 // ===========================================================================
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Unit) {
     val ctx = LocalContext.current
@@ -340,7 +341,6 @@ fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Un
             }
         }
         Text(tr(vm.lang, "روزهای تعطیل آخر هفته:", "پشووەکانی کۆتایی هەفتە:", "Weekend days:"), fontSize = 11.8.sp, color = pal.sec)
-        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -462,6 +462,45 @@ fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Un
             IBnt(pal, tr(vm.lang, "ثبت", "تۆمار", "Save")) {
                 vm.updateWaqiToken(waqiInput)
                 vm.showToast("✅ WAQI")
+            }
+        }
+
+        HorizontalDivider(color = pal.brd)
+
+        // App update check (GitHub Releases)
+        Text("✨ ${tr(vm.lang, "بروزرسانی برنامه", "نوێکردنەوەی ئەپ", "App Update")}", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${tr(vm.lang, "نسخه فعلی", "وەشانی ئێستا", "Current version")}: v${locDigits(vm.lang, vm.currentVersion)}" +
+                    (vm.updateInfo?.let { " • ${tr(vm.lang, "نسخه جدید", "وەشانی نوێ", "New")} v${locDigits(vm.lang, it.version)}" } ?: ""),
+                fontSize = 12.sp,
+                color = pal.sec,
+                modifier = Modifier.weight(1f)
+            )
+            IBnt(
+                pal = pal,
+                text = if (vm.updateChecking)
+                    tr(vm.lang, "در حال بررسی...", "پشکنین...", "Checking...")
+                else
+                    tr(vm.lang, "بررسی بروزرسانی", "پشکنینی نوێکردنەوە", "Check for updates"),
+                icon = WebIcon.REFRESH
+            ) { vm.checkForUpdate(manual = true) }
+        }
+        vm.updateInfo?.let { upd ->
+            IBnt(
+                pal = pal,
+                text = "⬇️ ${tr(vm.lang, "دانلود نسخه جدید", "داگرتنی وەشانی نوێ", "Download new version")} v${locDigits(vm.lang, upd.version)}",
+                modifier = Modifier.fillMaxWidth(),
+                primary = true
+            ) {
+                try {
+                    val url = upd.apkUrl.ifBlank { upd.releaseUrl }
+                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                } catch (_: Exception) {}
             }
         }
 

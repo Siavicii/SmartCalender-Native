@@ -35,6 +35,14 @@ class NativeV203RegressionTest {
     }
 
     @Test
+    fun versionComparisonDetectsNewerRelease() {
+        assertTrue(compareVersions("2.0.4", "2.0.3") > 0)
+        assertTrue(compareVersions("v2.1.0", "2.0.9") > 0)
+        assertEquals(0, compareVersions("2.0.3", "v2.0.3"))
+        assertTrue(compareVersions("2.0.2", "2.0.3") < 0)
+    }
+
+    @Test
     fun defaultCardOrderHasAllCalendarCards() {
         assertEquals(6, DEFAULT_CAL_CARDS.size)
         assertTrue(DEFAULT_CAL_CARDS.containsAll(

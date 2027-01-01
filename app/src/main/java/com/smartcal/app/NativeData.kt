@@ -643,3 +643,58 @@ fun weatherEmoji(code: Int, isDay: Boolean = true): String = when {
     code >= 95 -> "⛈️"
     else -> "⛅"
 }
+
+
+// ---------------------------------------------------------------------------
+// In-app update check (GitHub Releases of Siavicii/SmartCalender-Native)
+// ---------------------------------------------------------------------------
+
+data class UpdateInfo(
+    val version: String,
+    val releaseUrl: String,
+    val apkUrl: String
+)
+
+/** Compare dotted versions; returns >0 when [a] is newer than [b]. */
+fun compareVersions(a: String, b: String): Int {
+    fun parts(v: String) = v.trim().removePrefix("v").removePrefix("V")
+        .split(".").map { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+    val pa = parts(a); val pb = parts(b)
+    for (i in 0 until maxOf(pa.size, pb.size)) {
+        val d = (pa.getOrElse(i) { 0 }) - (pb.getOrElse(i) { 0 })
+        if (d != 0) return d
+    }
+    return 0
+}
+
+/**
+ * Latest GitHub release, or null on any network/parse failure (silent).
+ * Blocking I/O: call off the main thread.
+ */
+fun fetchLatestRelease(): UpdateInfo? {
+    return try {
+        val body = NativeNet.get(
+            "https://api.github.com/repos/Siavicii/SmartCalender-Native/releases/latest"
+        ) ?: return null
+        val o = JSONObject(body)
+        val tag = o.optString("tag_name").trim()
+        if (tag.isEmpty()) return null
+        val html = o.optString("html_url").trim()
+            .ifEmpty { "https://github.com/Siavicii/SmartCalender-Native/releases/latest" }
+        var apk = ""
+        val assets = o.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                val name = a.optString("name")
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    apk = a.optString("browser_download_url").trim()
+                    break
+                }
+            }
+        }
+        UpdateInfo(tag.removePrefix("v"), html, apk)
+    } catch (_: Exception) {
+        null
+    }
+}

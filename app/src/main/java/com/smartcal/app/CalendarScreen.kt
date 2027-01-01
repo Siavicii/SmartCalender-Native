@@ -76,6 +76,7 @@ import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.roundToInt
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun CalendarScreen(
     vm: SmartCalViewModel,
@@ -913,7 +914,6 @@ private fun MainCalendarGridCard(
             // Legend (.cal-legend)
             Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 HorizontalDivider(color = pal.brd)
-                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                 androidx.compose.foundation.layout.FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
