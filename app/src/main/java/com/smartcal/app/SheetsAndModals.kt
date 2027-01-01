@@ -327,6 +327,8 @@ fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Un
 
     var pinInput by rememberSaveable { mutableStateOf("") } // never prefill the stored PIN
     var waqiInput by rememberSaveable { mutableStateOf(vm.waqiToken) }
+    var aiEndpointInput by rememberSaveable { mutableStateOf(vm.aiEndpoint) }
+    var aiKeyInput by rememberSaveable { mutableStateOf(vm.aiApiKey) }
     var importJsonTxt by rememberSaveable { mutableStateOf("") }
     var showImportBox by rememberSaveable { mutableStateOf(false) }
 
@@ -485,6 +487,40 @@ fun SettingsSheetModal(vm: SmartCalViewModel, pal: WebPalette, onClose: () -> Un
             IBnt(pal, tr(vm.lang, "ثبت", "تۆمار", "Save")) {
                 vm.updateWaqiToken(waqiInput)
                 vm.showToast("✅ WAQI")
+            }
+        }
+
+        // AI notes assistant (web parity): user's own Gemini key / Worker URL
+        Text("✨ ${tr(vm.lang, "دستیار هوش مصنوعی یادداشت‌ها (AI)", "یاریدەدەری AIی تێبینییەکان", "AI Notes Assistant")}", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = pal.pri)
+        Text(
+            vm.aiStatus.ifBlank {
+                tr(vm.lang, "برای تحلیل جملات پیچیده، کلید Gemini API یا لینک Cloudflare Worker خود را وارد کنید (کلید فقط رمزنگاری‌شده روی گوشی شما ذخیره می‌شود):", "کلیلی Gemini API یان لینکی Cloudflare Worker بنووسە:", "Enter your Gemini API key or Cloudflare Worker URL (key stored encrypted on your device only):")
+            },
+            fontSize = 11.5.sp, color = pal.sec, lineHeight = 17.sp
+        )
+        WebField(
+            pal = pal,
+            value = aiEndpointInput,
+            onChange = { aiEndpointInput = it.trim() },
+            label = tr(vm.lang, "لینک Cloudflare Worker (اختیاری)", "لینکی Worker (ئارەزوومەندانە)", "Cloudflare Worker URL (optional)"),
+            modifier = Modifier.fillMaxWidth()
+        )
+        WebField(
+            pal = pal,
+            value = aiKeyInput,
+            onChange = { aiKeyInput = it.trim() },
+            label = tr(vm.lang, "کلید Gemini API", "کلیلی Gemini API", "Gemini API Key"),
+            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IBnt(pal, tr(vm.lang, "💾 ذخیره تنظیمات AI", "💾 پاشەکەوت", "💾 Save AI"), primary = true) {
+                vm.saveAiNotesCfg(aiEndpointInput, aiKeyInput)
+                vm.showToast("✅ AI")
+            }
+            IBnt(pal, if (vm.aiBusy) tr(vm.lang, "⏳ در حال تست...", "⏳", "⏳ Testing...") else tr(vm.lang, "🧪 تست اتصال AI", "🧪 تاقیکردنەوەی AI", "🧪 Test AI")) {
+                vm.saveAiNotesCfg(aiEndpointInput, aiKeyInput)
+                vm.testAiNotesConnection()
             }
         }
 

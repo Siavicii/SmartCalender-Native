@@ -963,21 +963,19 @@ fun FalScreen(vm: SmartCalViewModel, pal: WebPalette) {
 private fun HafezCard(vm: SmartCalViewModel, pal: WebPalette) {
     val today = vm.todayJalali
     var roll by rememberSaveable { mutableIntStateOf(0) }
-    val verses = listOf(
-        "الا یا ایها الساقی ادر کاسا و ناولها / که عشق آسان نمود اول ولی افتاد مشکل‌ها",
-        "صلاح کار کجا و من خراب کجا / ببین تفاوت ره کز کجاست تا به کجا",
-        "دوش وقت سحر از غصه نجاتم دادند / و اندر آن ظلمت شب آب حیاتم دادند",
-        "یوسف گمگشته بازآید به کنعان غم مخور / کلبه احزان شود روزی گلستان غم مخور",
-        "حافظا علم و ادب ورز که در مجلس شاه / هر که را نیست ادب لایق صحبت نشود",
-        "رسید مژده که ایام غم نخواهد ماند / چنان نماند و چنین نیز هم نخواهد ماند",
-        "در ازل پرتو حسنت ز تجلی دم زد / عشق پیدا شد و آتش به همه عالم زد",
-        "ساقیا برخیز و درده جام را / خاک بر سر کن غم ایام را"
-    )
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadHafezDivan() }
+    val verses = vm.hafezVerses.ifEmpty { HafezDivan.offlineVerses }
     val idx = dailyFalIndex("hafez-${today.year}-${today.month}-${today.day}", verses.size)
     WebCard(pal = pal, cascadeIndex = 2) {
         Text("📜 ${tr(vm.lang, "فال حافظ", "فاڵی حافز", "Hafez Omen")}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.txt)
         Text(verses[(idx + roll) % verses.size], fontSize = 13.5.sp, color = pal.txt, lineHeight = 22.sp)
-        Text(tr(vm.lang, "دیوان حافظ (بیت برگزیده امروز)", "دیوانی حافز", "Divan of Hafez (today's verse)"), fontSize = 11.5.sp, color = pal.sec)
+        Text(
+            if (vm.hafezVerses.isNotEmpty())
+                tr(vm.lang, "دیوان کامل حافظ (${locDigits(vm.lang, vm.hafezVerses.size.toString())} بیت، کش‌شده روی گوشی)", "دیوانی تەواوی حافز", "Full Divan of Hafez (${vm.hafezVerses.size} verses, cached)")
+            else
+                tr(vm.lang, "دیوان حافظ (بانک آفلاین؛ دیوان کامل با اینترنت گرفته می‌شود)", "دیوانی حافز (ئۆفلاین)", "Divan of Hafez (offline bank; full divan loads online)"),
+            fontSize = 11.5.sp, color = pal.sec
+        )
         IBnt(pal = pal, text = tr(vm.lang, "فال دوباره", "فاڵی دووبارە", "Draw again"), primary = true) { roll++ }
     }
 }

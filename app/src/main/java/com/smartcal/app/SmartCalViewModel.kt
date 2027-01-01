@@ -125,7 +125,22 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
         private set
     var countryCode by mutableStateOf(np.getString("country_code", "IR") ?: "IR")
         private set
-    var waqiToken by mutableStateOf(np.getString("waqi_token", "") ?: "")
+    var waqiToken by mutableStateOf(
+        SecureSecretStore.get(appCtx, "waqi_token")
+            .ifBlank { np.getString("waqi_token", "") ?: "" }
+    )
+        private set
+
+    // --- AI notes (web ai-notes.js parity): user's own Gemini key / Worker ---
+    var aiEndpoint by mutableStateOf(np.getString("ai_notes_endpoint", "") ?: "")
+        private set
+    var aiApiKey by mutableStateOf(SecureSecretStore.get(appCtx, "ai_notes_key"))
+        private set
+    var aiBusy by mutableStateOf(false)
+        private set
+    var aiStatus by mutableStateOf("")
+        private set
+    var hafezVerses by mutableStateOf<List<String>>(emptyList())
         private set
 
     // --- Privacy PIN Lock ---
@@ -599,8 +614,125 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
 
     fun updateWaqiToken(token: String) {
         waqiToken = token.trim()
-        np.edit().putString("waqi_token", waqiToken).apply()
+        SecureSecretStore.put(appCtx, "waqi_token", waqiToken)
+        np.edit().remove("waqi_token").apply()
         refreshWeather()
+    }
+
+    fun saveAiNotesCfg(endpoint: String, apiKey: String) {
+        aiEndpoint = endpoint.trim()
+        aiApiKey = apiKey.trim()
+        np.edit().putString("ai_notes_endpoint", aiEndpoint).apply()
+        SecureSecretStore.put(appCtx, "ai_notes_key", aiApiKey)
+    }
+
+    private fun aiErrorText(code: String): String = when (code) {
+        "GEO_BLOCK" -> tr(lang, "دسترسی مستقیم به Gemini از IP ایران مسدود است (VPN یا Cloudflare Worker لازم است)", "دەستگەیشتن بە Gemini سنووردارە (VPN پێویستە)", "Gemini is geo-restricted here (VPN or Worker needed)")
+        "BAD_KEY" -> tr(lang, "کلید Gemini API نامعتبر است", "کلیلی Gemini نادروستە", "Invalid Gemini API key")
+        "QUOTA_EXCEEDED" -> tr(lang, "سهمیه رایگان Gemini تمام شده، کمی بعد تلاش کنید", "کۆتای Gemini تەواو بووە", "Gemini free quota exceeded")
+        "NETWORK_ERR" -> tr(lang, "پاسخی از سرور AI دریافت نشد (اینترنت/VPN یا Worker را بررسی کنید)", "وەڵامی AI نەهات", "Could not reach AI server (check internet/VPN/Worker)")
+        "NO_KEY" -> tr(lang, "ابتدا کلید Gemini API یا لینک Worker را وارد کنید", "سەرەتا کلیلی AI بنووسە", "Enter a Gemini API key or Worker URL first")
+        else -> tr(lang, "خطای اتصال به هوش مصنوعی ($code)", "هەڵەی AI ($code)", "AI error ($code)")
+    }
+
+    fun testAiNotesConnection() {
+        if (aiEndpoint.isBlank() && aiApiKey.isBlank()) {
+            aiStatus = "⚠️ " + aiErrorText("NO_KEY")
+            return
+        }
+        aiBusy = true
+        aiStatus = tr(lang, "🔄 در حال بررسی اتصال AI...", "🔄 پشکنینی AI...", "🔄 Testing AI connection...")
+        viewModelScope.launch {
+            try {
+                val (_, model) = withContext(Dispatchers.IO) {
+                    AiNotesClient.callPrompt(aiEndpoint, aiApiKey, "Return ONLY valid JSON: {\"ok\":true}", "ping")
+                }
+                aiStatus = tr(lang, "✅ اتصال برقرار شد! مدل فعال: $model", "✅ پەیوەندی سەرکەوتوو بوو ($model)", "✅ Connected! Active model: $model")
+            } catch (e: AiNotesClient.AiException) {
+                aiStatus = "❌ " + aiErrorText(e.code)
+            } catch (_: Exception) {
+                aiStatus = "❌ " + aiErrorText("NETWORK_ERR")
+            } finally {
+                aiBusy = false
+            }
+        }
+    }
+
+    /** ✨ AI quick note: parse with AI, fall back to offline save on any error. */
+    fun addQuickNoteAI(rawText: String, onDone: () -> Unit) {
+        val raw = rawText.trim()
+        if (raw.isEmpty() || aiBusy) return
+        if (aiEndpoint.isBlank() && aiApiKey.isBlank()) {
+            showToast(tr(lang, "برای ✨ AI از تنظیمات کلید Gemini یا لینک Worker را وارد کنید؛ آفلاین ثبت شد", "بۆ ✨ AI کلیلی Gemini بنووسە", "Configure Gemini/Worker in Settings for ✨ AI; saved offline"))
+            saveOrUpdateNote(
+                NoteItem(System.currentTimeMillis(), raw, "", "${todayJalali.year}-${todayJalali.month}-${todayJalali.day}", 0L),
+                isEdit = false
+            )
+            onDone()
+            return
+        }
+        aiBusy = true
+        viewModelScope.launch {
+            try {
+                val wd = listOf("شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه")
+                val g = JalaliHelper.jalaliToGregorian(todayJalali.year, todayJalali.month, todayJalali.day)
+                val cal = java.util.Calendar.getInstance().apply { set(g.year, g.month - 1, g.day) }
+                val wdFa = wd[(cal.get(java.util.Calendar.DAY_OF_WEEK) + 1) % 7]
+                val (text, _) = withContext(Dispatchers.IO) {
+                    AiNotesClient.callPrompt(
+                        aiEndpoint, aiApiKey,
+                        AiNotesClient.systemPrompt(todayJalali, wdFa), raw
+                    )
+                }
+                val items = AiNoteParser.parse(text, todayJalali)
+                if (items.isEmpty()) throw AiNotesClient.AiException("EMPTY")
+                items.forEachIndexed { i, it ->
+                    val reminderAt = if (it.time.isNotBlank()) {
+                        val gg = JalaliHelper.jalaliToGregorian(it.jy, it.jm, it.jd)
+                        val parts = it.time.split(":")
+                        java.util.Calendar.getInstance().apply {
+                            set(gg.year, gg.month - 1, gg.day, parts[0].toInt(), parts[1].toInt(), 0)
+                            set(java.util.Calendar.MILLISECOND, 0)
+                        }.timeInMillis
+                    } else 0L
+                    saveOrUpdateNote(
+                        NoteItem(
+                            id = System.currentTimeMillis() + i,
+                            title = it.text, body = "",
+                            dateKey = "${it.jy}-${it.jm}-${it.jd}",
+                            reminderAt = reminderAt,
+                            category = it.category, priority = it.priority,
+                            pinned = it.priority == 2 || it.category == "finance",
+                            remindTimeStr = it.time
+                        ),
+                        isEdit = false
+                    )
+                }
+                showToast(tr(lang, "✨ ${items.size} یادداشت با هوش مصنوعی ثبت شد", "✨ ${items.size} تێبینی بە AI تۆمار کرا", "✨ ${items.size} note(s) added with AI"))
+                onDone()
+            } catch (e: AiNotesClient.AiException) {
+                showToast("⚠️ " + aiErrorText(e.code) + tr(lang, "؛ آفلاین ثبت شد", "", "; saved offline"))
+                saveOrUpdateNote(
+                    NoteItem(System.currentTimeMillis(), raw, "", "${todayJalali.year}-${todayJalali.month}-${todayJalali.day}", 0L),
+                    isEdit = false
+                )
+                onDone()
+            } catch (_: Exception) {
+                showToast("⚠️ " + aiErrorText("NETWORK_ERR"))
+            } finally {
+                aiBusy = false
+            }
+        }
+    }
+
+    fun loadHafezDivan() {
+        if (hafezVerses.isNotEmpty()) return
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { HafezDivan.loadCached(appCtx) }
+            if (cached.isNotEmpty()) hafezVerses = cached
+            val fresh = withContext(Dispatchers.IO) { HafezDivan.fetchAndCache(appCtx) }
+            if (fresh.isNotEmpty()) hafezVerses = fresh
+        }
     }
 
     private fun persistCorePrefs(deferIcon: Boolean) {

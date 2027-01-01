@@ -254,6 +254,11 @@ fun NotesScreen(
                             quickTitle = ""
                         }
                     }
+                    IBnt(pal = pal, text = if (vm.aiBusy) "⏳" else "✨ AI", primary = false) {
+                        if (quickTitle.isNotBlank()) {
+                            vm.addQuickNoteAI(quickTitle) { quickTitle = "" }
+                        }
+                    }
                 }
 
                 // 4 Quick Templates matching web

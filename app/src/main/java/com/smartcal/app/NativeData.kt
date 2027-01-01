@@ -257,7 +257,14 @@ fun fetchWeather(lat: Double, lon: Double, waqiToken: String = ""): WeatherInfo?
                 if (wo.optString("status") == "ok") {
                     val data = wo.optJSONObject("data")
                     val v = data?.optInt("aqi", -1) ?: -1
-                    if (v >= 0) { aqi = v; aqiSource = "WAQI" }
+                    if (v >= 0) {
+                        aqi = v
+                        val station = data?.optJSONObject("city")?.optString("name")?.trim().orEmpty()
+                        aqiSource = if (station.isNotEmpty()) "WAQI • $station" else "WAQI"
+                        val pm = data?.optJSONObject("iaqi")?.optJSONObject("pm25")
+                            ?.optDouble("v", Double.NaN) ?: Double.NaN
+                        if (!pm.isNaN()) pm25 = pm
+                    }
                 }
             }
         } catch (_: Exception) {}

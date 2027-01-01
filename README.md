@@ -1,6 +1,6 @@
 <div align="center">
 
-# 📅 SmartCal Native (`v2.0.5`)
+# 📅 SmartCal Native (`v2.0.6`)
 
 **نسخه کاملاً نیتیو اندروید تقویم هوشمند — Kotlin + Jetpack Compose، بدون WebView — با برابری ۱۰۰٪ امکانات نسخه وب و موتور انیمیشن فنری ZedSecure**
 
@@ -14,7 +14,7 @@
 
 ---
 
-## ✨ امکانات کلیدی نسخه `v2.0.5`
+## ✨ امکانات کلیدی نسخه `v2.0.6`
 
 ![Features](docs/images/features.svg)
 
@@ -30,7 +30,7 @@
 
 ## 📥 دانلود
 
-آخرین فایل نصبی `SmartCal-Native-v2.0.5.apk` را از [GitHub Releases](https://github.com/Siavicii/SmartCalender-Native/releases/latest) دانلود و نصب کنید (اندروید ۷.۰ به بالا). این نسخه در کنار نسخه وب نصب می‌شود و تداخلی ایجاد نمی‌کند. APK با کلید ریلیز امضا می‌شود و روی v2.0.2 و v2.0.3 به‌روزرسانی می‌شود؛ اگر نسخه قدیمی‌تر دیباگ‌امضا نصب است اول حذفش کنید.
+آخرین فایل نصبی `SmartCal-Native-v2.0.6.apk` را از [GitHub Releases](https://github.com/Siavicii/SmartCalender-Native/releases/latest) دانلود و نصب کنید (اندروید ۷.۰ به بالا). این نسخه در کنار نسخه وب نصب می‌شود و تداخلی ایجاد نمی‌کند. APK با کلید ریلیز امضا می‌شود و روی v2.0.2 و v2.0.3 به‌روزرسانی می‌شود؛ اگر نسخه قدیمی‌تر دیباگ‌امضا نصب است اول حذفش کنید.
 
 ## 🔗 نسخه‌های دیگر
 
