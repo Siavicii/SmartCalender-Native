@@ -157,8 +157,6 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     var fullscreenCal by mutableStateOf(false)
         private set
 
-    var cardOrderCal by mutableStateOf(DEFAULT_CAL_CARDS)
-        private set
     var layoutEditMode by mutableStateOf(false)
         private set
     fun setLayoutEditMode(on: Boolean) { layoutEditMode = on }
