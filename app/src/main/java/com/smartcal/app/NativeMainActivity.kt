@@ -189,6 +189,7 @@ private fun SmartCalMainShell(
     isRtl: Boolean
 ) {
     val view = LocalView.current
+    val ctx = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) } // 0=Cal, 1=Market, 2=Fal, 3=Notes
     var activeSheet by rememberSaveable { mutableStateOf<String?>(null) }
     var toolsInitialTab by rememberSaveable { mutableIntStateOf(0) }
