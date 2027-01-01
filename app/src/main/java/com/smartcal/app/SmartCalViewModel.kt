@@ -157,14 +157,12 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     var fullscreenCal by mutableStateOf(false)
         private set
 
-    // --- Card reordering (web card-tools.js parity, persisted) ---
-    var cardOrderCal by mutableStateOf(loadCardOrder("cal", DEFAULT_CAL_CARDS))
+    var cardOrderCal by mutableStateOf(DEFAULT_CAL_CARDS)
         private set
-    var cardOrderMkt by mutableStateOf(loadCardOrder("mkt", DEFAULT_MKT_CARDS))
+    var cardOrderMkt by mutableStateOf(DEFAULT_MKT_CARDS)
         private set
     var layoutEditMode by mutableStateOf(false)
         private set
-
     var updateInfo by mutableStateOf<UpdateInfo?>(null)
         private set
     var updateChecking by mutableStateOf(false)
@@ -175,33 +173,10 @@ class SmartCalViewModel(application: Application) : AndroidViewModel(application
     fun checkForUpdate(manual: Boolean) {}
     fun dismissUpdate() { updateInfo = null }
     private fun maybeAutoCheckUpdate() {}
-
-    private fun loadCardOrder(group: String, defaults: List<String>): List<String> {
-        val saved = np.getString("card_order_$group", null)
-            ?.split(",")?.map { it.trim() }?.filter { it in defaults }
-            .orEmpty()
-        return (saved + defaults.filter { it !in saved }).distinct()
-    }
-
     fun setLayoutEditMode(on: Boolean) { layoutEditMode = on }
+    fun moveCard(group: String, id: String, dir: Int) {}
+    fun resetCardOrder() {}
 
-    fun moveCard(group: String, id: String, dir: Int) {
-        val current = if (group == "mkt") cardOrderMkt else cardOrderCal
-        val idx = current.indexOf(id)
-        val target = idx + dir
-        if (idx < 0 || target !in current.indices) return
-        val next = current.toMutableList().apply {
-            removeAt(idx); add(target, id)
-        }
-        if (group == "mkt") cardOrderMkt = next else cardOrderCal = next
-        np.edit().putString("card_order_$group", next.joinToString(",")).apply()
-    }
-
-    fun resetCardOrder() {
-        cardOrderCal = DEFAULT_CAL_CARDS
-        cardOrderMkt = DEFAULT_MKT_CARDS
-        np.edit().remove("card_order_cal").remove("card_order_mkt").apply()
-    }
     var monthAnimDir by mutableIntStateOf(1)
         private set
 
