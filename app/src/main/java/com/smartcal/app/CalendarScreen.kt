@@ -76,6 +76,7 @@ import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.roundToInt
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun CalendarScreen(
     vm: SmartCalViewModel,
@@ -273,56 +274,93 @@ fun CalendarScreen(
                 }
             }
 
-            // 3) Weather + Microclimate + AQI Card (#weatherCard)
-            if (vm.showW) {
-                item(key = "weather_card", contentType = "weather") {
-                    WeatherCardSection(vm = vm, pal = pal, cascadeIndex = 1, onOpenCityPicker = { onOpenSheet("city") })
-                }
-            }
-
-            // 4) Prayer Times Card (#prayerTimesCard)
-            if (vm.showPrayer) {
-                item(key = "prayer_card", contentType = "prayer") {
-                    PrayerTimesCardSection(vm = vm, pal = pal, cascadeIndex = 2, onOpenCityPicker = { onOpenSheet("city") })
+            // Card layout edit toggle (web layout-edit-mode parity)
+            item(key = "layout_edit_bar", contentType = "layout_edit") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FChip(
+                        pal,
+                        if (vm.layoutEditMode) tr(vm.lang, "✅ ذخیره چیدمان", "✅ پاشەکەوت", "✅ Done")
+                        else tr(vm.lang, "🔀 چیدمان کارت‌ها", "🔀 ڕێکخستنی کارتەکان", "🔀 Card layout"),
+                        vm.layoutEditMode
+                    ) { vm.setLayoutEditMode(!vm.layoutEditMode) }
+                    if (vm.layoutEditMode) {
+                        FChip(pal, tr(vm.lang, "♻️ پیش‌فرض", "♻️ بنەڕەتی", "♻️ Reset"), false) { vm.resetCardOrder() }
+                    }
                 }
             }
         }
 
-        // 5) Main Calendar Card (#calCard) — True Jalali / Kurdish / Gregorian + Swipe + ZedMotion
-        item(key = "main_cal_card", contentType = "calendar") {
-            MainCalendarGridCard(
-                vm = vm,
-                pal = pal,
-                isRtl = isRtl,
-                noteDays = noteDays,
-                cascadeIndex = 3,
-                onOpenJumpSheet = { onOpenSheet("jump") },
-                onHaptic = { vm.haptic(view) }
-            )
+        // Reorderable cards (web card-tools.js): weather / prayer / calendar /
+        // day detail / countdowns / month events, order persisted in prefs.
+        val visibleCards = vm.cardOrderCal.filter { id ->
+            when {
+                vm.fullscreenCal -> id == "calCard"
+                id == "weatherCard" -> vm.showW
+                id == "prayerCard" -> vm.showPrayer
+                else -> true
+            }
         }
-
-        if (!vm.fullscreenCal) {
-            // 6) Selected Day Detail Card (#dayDetailCard)
-            item(key = "day_detail_card", contentType = "day_detail") {
-                SelectedDayDetailCard(
-                    vm = vm,
-                    pal = pal,
-                    ctx = ctx,
-                    cascadeIndex = 4,
-                    onQuickAddNote = { onQuickAddNoteForDay(vm.selJy, vm.selJm, vm.selJd) },
-                    onOpenNoteTab = onOpenNoteTab
-                )
+        visibleCards.forEachIndexed { idx, cardId ->
+            item(key = cardId, contentType = cardId) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (vm.layoutEditMode && !vm.fullscreenCal) {
+                        CardMoveBar(vm = vm, pal = pal, group = "cal", cardId = cardId)
+                    }
+                    when (cardId) {
+                        "weatherCard" -> WeatherCardSection(vm = vm, pal = pal, cascadeIndex = idx, onOpenCityPicker = { onOpenSheet("city") })
+                        "prayerCard" -> PrayerTimesCardSection(vm = vm, pal = pal, cascadeIndex = idx, onOpenCityPicker = { onOpenSheet("city") })
+                        "calCard" -> MainCalendarGridCard(
+                            vm = vm,
+                            pal = pal,
+                            isRtl = isRtl,
+                            noteDays = noteDays,
+                            cascadeIndex = idx,
+                            onOpenJumpSheet = { onOpenSheet("jump") },
+                            onHaptic = { vm.haptic(view) }
+                        )
+                        "dayDetailCard" -> SelectedDayDetailCard(
+                            vm = vm,
+                            pal = pal,
+                            ctx = ctx,
+                            cascadeIndex = idx,
+                            onQuickAddNote = { onQuickAddNoteForDay(vm.selJy, vm.selJm, vm.selJd) },
+                            onOpenNoteTab = onOpenNoteTab
+                        )
+                        "countdownCard" -> SmartCountdownsCard(vm = vm, pal = pal, cascadeIndex = idx)
+                        "monthEvCard" -> MonthEventsCard(vm = vm, pal = pal, cascadeIndex = idx, onOpenCountrySheet = { onOpenSheet("country") })
+                    }
+                }
             }
+        }
+    }
+}
 
-            // 7) Smart Event Countdowns Card (#countdownCard)
-            item(key = "countdown_card", contentType = "countdown") {
-                SmartCountdownsCard(vm = vm, pal = pal, cascadeIndex = 5)
-            }
-
-            // 8) Month Occasions & Holidays Card (#monthEvCard)
-            item(key = "month_events_card", contentType = "month_events") {
-                MonthEventsCard(vm = vm, pal = pal, cascadeIndex = 6, onOpenCountrySheet = { onOpenSheet("country") })
-            }
+@Composable
+fun CardMoveBar(vm: SmartCalViewModel, pal: WebPalette, group: String, cardId: String) {
+    val label = when (cardId) {
+        "weatherCard" -> tr(vm.lang, "🌤️ کارت آب‌وهوا", "🌤️ کارتی کەشوهەوا", "🌤️ Weather Card")
+        "prayerCard" -> tr(vm.lang, "🕌 اوقات شرعی", "🕌 کاتەکانی نوێژ", "🕌 Prayer Times")
+        "calCard" -> tr(vm.lang, "📅 کارت تقویم", "📅 کارتی ڕۆژژمێر", "📅 Calendar Card")
+        "dayDetailCard" -> tr(vm.lang, "📝 جزئیات روز", "📝 وردەکاریی ڕۆژ", "📝 Day Details")
+        "countdownCard" -> tr(vm.lang, "⏳ روزشمار رویدادها", "⏳ ڕۆژژمێری بۆنەکان", "⏳ Event Countdowns")
+        "monthEvCard" -> tr(vm.lang, "📌 مناسبت‌های ماه", "📌 بۆنەکانی مانگ", "📌 Month Events")
+        "mktRatesCard" -> tr(vm.lang, "💰 نرخ‌های بازار", "💰 نرخەکانی بازاڕ", "💰 Market Rates")
+        "mktProCard" -> tr(vm.lang, "💼 استودیو دارایی", "💼 سامان", "💼 Asset Studio")
+        else -> cardId
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.sec)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FChip(pal, "▲", false) { vm.moveCard(group, cardId, -1) }
+            FChip(pal, "▼", false) { vm.moveCard(group, cardId, 1) }
         }
     }
 }
@@ -395,7 +433,12 @@ private fun WeatherCardSection(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("📍 ${OccasionsCatalog.translateCity(vm.city, vm.lang)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = pal.txt, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "📍 ${OccasionsCatalog.translateCity(vm.city, vm.lang)}" +
+                                    (vm.region.ifBlank { OccasionsCatalog.provinceOf(vm.city) ?: "" }
+                                        .takeIf { it.isNotBlank() && OccasionsCatalog.canonicalCity(it) != vm.city }
+                                        ?.let { "، ${OccasionsCatalog.translateCity(it, vm.lang)}" } ?: ""),
+                                fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = pal.txt, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             WebSvgIcon(WebIcon.CHEV_DOWN, pal.sec, 12.dp)
                         }
                         Box(
@@ -461,6 +504,26 @@ private fun WeatherCardSection(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = aqiTone
+            )
+        }
+
+        if (info != null && (info.observedAt.isNotBlank() || info.aqiSource.isNotBlank())) {
+            Text(
+                text = buildString {
+                    append(tr(vm.lang, "منبع: Open-Meteo", "سەرچاوە: Open-Meteo", "Source: Open-Meteo"))
+                    if (info.observedAt.isNotBlank()) {
+                        append(" • ")
+                        append(tr(vm.lang, "زمان داده", "کاتی داتا", "Data time"))
+                        append(": ")
+                        append(locDigits(vm.lang, info.observedAt.take(5)))
+                    }
+                    if (info.aqiSource.isNotBlank()) {
+                        append(" • AQI: ")
+                        append(info.aqiSource)
+                    }
+                },
+                fontSize = 10.5.sp,
+                color = pal.sec
             )
         }
 
@@ -631,6 +694,7 @@ private fun PrayerTimesCardSection(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun MainCalendarGridCard(
     vm: SmartCalViewModel,
@@ -706,15 +770,15 @@ private fun MainCalendarGridCard(
             ) {
                 val primaryTitle = if (vm.calModeYear) {
                     when (vm.calType) {
-                        "kurdish" -> locNum(vm.lang, vm.viewYear + KurdishCalendar.YEAR_OFFSET)
-                        "gregorian" -> vm.viewYear.toString()
-                        else -> locNum(vm.lang, vm.viewYear)
+                        "kurdish" -> locYear(vm.lang, vm.viewYear + KurdishCalendar.YEAR_OFFSET)
+                        "gregorian" -> locYear(vm.lang, vm.viewYear)
+                        else -> locYear(vm.lang, vm.viewYear)
                     }
                 } else {
                     when (vm.calType) {
-                        "kurdish" -> "${kurdishMonth(vm.lang, vm.viewMonth)} ${locNum(vm.lang, vm.viewYear + KurdishCalendar.YEAR_OFFSET)}"
+                        "kurdish" -> "${kurdishMonth(vm.lang, vm.viewMonth)} ${locYear(vm.lang, vm.viewYear + KurdishCalendar.YEAR_OFFSET)}"
                         "gregorian" -> "${gregorianMonth(vm.lang, vm.viewMonth)} ${locDigits(vm.lang, vm.viewYear.toString())}"
-                        else -> "${jalaliMonth(vm.lang, vm.viewMonth)} ${locNum(vm.lang, vm.viewYear)}"
+                        else -> "${jalaliMonth(vm.lang, vm.viewMonth)} ${locYear(vm.lang, vm.viewYear)}"
                     }
                 }
                 Text(primaryTitle, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = pal.txt)
@@ -730,18 +794,18 @@ private fun MainCalendarGridCard(
                             )
                             val jmStr = if (jStart.month == jEnd.month) jalaliMonth(vm.lang, jStart.month)
                             else "${jalaliMonth(vm.lang, jStart.month)} - ${jalaliMonth(vm.lang, jEnd.month)}"
-                            "$jmStr ${locNum(vm.lang, jEnd.year)} • ${kurdishMonth(vm.lang, jEnd.month)} ${locNum(vm.lang, jEnd.year + 1321)}"
+                            "$jmStr ${locYear(vm.lang, jEnd.year)} • ${kurdishMonth(vm.lang, jEnd.month)} ${locYear(vm.lang, jEnd.year + 1321)}"
                         }
                         "kurdish" -> {
                             val g1 = JalaliHelper.jalaliToGregorian(vm.viewYear, vm.viewMonth, 1)
-                            "${jalaliMonthNames[(vm.viewMonth - 1).coerceIn(0, 11)]} ${locNum(vm.lang, vm.viewYear)} • ${gregorianMonth(vm.lang, g1.month)} ${locDigits(vm.lang, g1.year.toString())}"
+                            "${jalaliMonth(vm.lang, vm.viewMonth)} ${locYear(vm.lang, vm.viewYear)} • ${gregorianMonth(vm.lang, g1.month)} ${locDigits(vm.lang, g1.year.toString())}"
                         }
                         else -> {
                             val g1 = JalaliHelper.jalaliToGregorian(vm.viewYear, vm.viewMonth, 1)
                             val g2 = JalaliHelper.jalaliToGregorian(vm.viewYear, vm.viewMonth, JalaliHelper.jalaliMonthLength(vm.viewYear, vm.viewMonth))
                             val gmSpan = if (g1.month == g2.month) gregorianMonth(vm.lang, g1.month)
                             else "${gregorianMonth(vm.lang, g1.month)} - ${gregorianMonth(vm.lang, g2.month)}"
-                            "$gmSpan ${locDigits(vm.lang, g2.year.toString())} • ${kurdishMonth(vm.lang, vm.viewMonth)} ${locNum(vm.lang, vm.viewYear + 1321)}"
+                            "$gmSpan ${locDigits(vm.lang, g2.year.toString())} • ${kurdishMonth(vm.lang, vm.viewMonth)} ${locYear(vm.lang, vm.viewYear + 1321)}"
                         }
                     }
                     Text(subTitle, fontSize = 11.5.sp, color = pal.sec, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -851,12 +915,12 @@ private fun MainCalendarGridCard(
             // Legend (.cal-legend)
             Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 HorizontalDivider(color = pal.brd)
-                Row(
+                androidx.compose.foundation.layout.FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 7.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     LegendDotItem(pal, Color(0xFFDC2626), shape = "circle", label = tr(vm.lang, "تعطیل", "پشوو", "Holiday"))
                     LegendDotItem(pal, Color(0xFFD97706), shape = "bar", label = tr(vm.lang, "غیرحضوری", "ئۆنلاین", "Remote"))
@@ -911,16 +975,12 @@ private fun CalendarDayCellItem(
     } else {
         locNum(vm.lang, cell.primaryDay)
     }
-    val secondaryStr = if (vm.calType == "gregorian") {
-        faDigits(cell.secondaryDay.toString())
-    } else {
-        cell.secondaryDay.toString()
-    }
+    val secondaryStr = locDigits(vm.lang, cell.secondaryDay.toString())
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (vm.fullscreenCal) 54.dp else 44.dp)
+            .heightIn(min = if (vm.fullscreenCal) 58.dp else 48.dp)
             .zPress(interaction, pressedScale = 0.90f)
             .zedRadarPulse(color = pal.pri, active = isToday && !isSel)
             .clip(RoundedCornerShape(dayRad.dp))
@@ -940,11 +1000,14 @@ private fun CalendarDayCellItem(
                 shape = RoundedCornerShape(dayRad.dp)
             )
             .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(start = 1.dp, end = 1.dp, top = 3.dp, bottom = 7.dp)
+            .padding(start = 1.dp, end = 1.dp, top = 3.dp, bottom = 0.dp)
             .semantics { contentDescription = "$primaryStr" },
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(bottom = 9.dp)
+        ) {
             Text(
                 text = primaryStr,
                 fontSize = 14.sp,
@@ -962,19 +1025,10 @@ private fun CalendarDayCellItem(
             }
         }
         Row(
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (hasRegularOcc) {
-                Box(
-                    Modifier
-                        .size(5.dp)
-                        .graphicsLayer { rotationZ = 45f }
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(if (isSel) Color(0xFFDDD6FE) else Color(0xFF7C3AED))
-                )
-            }
             if (isOfficialHol) {
                 Box(
                     Modifier
@@ -990,6 +1044,15 @@ private fun CalendarDayCellItem(
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(if (isSel) Color(0xFFFDE68A) else Color(0xFFD97706))
+                )
+            }
+            if (hasRegularOcc && !isOfficialHol && !isRem) {
+                Box(
+                    Modifier
+                        .size(5.dp)
+                        .graphicsLayer { rotationZ = 45f }
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(if (isSel) Color(0xFFDDD6FE) else Color(0xFF7C3AED))
                 )
             }
             if (hasNote) {
@@ -1011,12 +1074,12 @@ private fun LegendDotItem(pal: WebPalette, color: Color, shape: String, label: S
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         when (shape) {
-            "circle" -> Box(Modifier.size(6.dp).clip(CircleShape).background(color))
-            "bar" -> Box(Modifier.width(12.dp).height(4.5.dp).clip(RoundedCornerShape(2.dp)).background(color))
-            "diamond" -> Box(Modifier.size(5.dp).graphicsLayer { rotationZ = 45f }.clip(RoundedCornerShape(1.dp)).background(color))
+            "circle" -> Box(Modifier.size(9.dp).clip(CircleShape).background(color))
+            "bar" -> Box(Modifier.width(12.dp).height(5.dp).clip(RoundedCornerShape(2.dp)).background(color))
+            "diamond" -> Box(Modifier.size(7.dp).graphicsLayer { rotationZ = 45f }.clip(RoundedCornerShape(1.dp)).background(color))
             else -> Box(Modifier.size(5.dp).clip(CircleShape).background(color))
         }
-        Text(label, fontSize = 11.2.sp, fontWeight = FontWeight.SemiBold, color = pal.sec)
+        Text(label, fontSize = 11.2.sp, fontWeight = FontWeight.SemiBold, color = pal.sec, maxLines = 1, softWrap = false)
     }
 }
 
@@ -1106,9 +1169,9 @@ private fun SelectedDayDetailCard(
     val ku = KurdishCalendar.fromJalali(jy, jm, jd)
     val wd = weekdaySat(vm.lang)[(NativeCalendarLogic.firstDayOffset(jy, jm) + jd - 1) % 7]
 
-    val jalaliText = "$wd ${locNum(vm.lang, jd)} ${jalaliMonthNames[(jm - 1).coerceIn(0, 11)]} ${locNum(vm.lang, jy)}"
-    val kurdishText = "${locNum(vm.lang, ku.third)} ${kurdishMonth(vm.lang, ku.second)} ${locNum(vm.lang, ku.first)}"
-    val gregText = "${g.day} ${gregorianMonthNamesEn[(g.month - 1).coerceIn(0, 11)]} ${g.year}"
+    val jalaliText = "$wd ${locNum(vm.lang, jd)} ${jalaliMonth(vm.lang, jm)} ${locYear(vm.lang, jy)}"
+    val kurdishText = "${locNum(vm.lang, ku.third)} ${kurdishMonth(vm.lang, ku.second)} ${locYear(vm.lang, ku.first)}"
+    val gregText = "${locNum(vm.lang, g.day)} ${gregorianMonth(vm.lang, g.month)} ${locYear(vm.lang, g.year)}"
 
     val dayPrayer = remember(vm.lang, vm.lat, vm.lon, vm.city, g.year, g.month, g.day) {
         val c = Calendar.getInstance().apply { set(g.year, g.month - 1, g.day, 12, 0, 0) }
@@ -1124,14 +1187,14 @@ private fun SelectedDayDetailCard(
             text = when (vm.calType) {
                 "kurdish" -> "$wd $kurdishText"
                 "gregorian" -> "$wd $gregText"
-                else -> "$wd ${locNum(vm.lang, jd)} ${jalaliMonth(vm.lang, jm)} ${locNum(vm.lang, jy)}"
+                else -> "$wd ${locNum(vm.lang, jd)} ${jalaliMonth(vm.lang, jm)} ${locYear(vm.lang, jy)}"
             },
             fontSize = 14.5.sp,
             fontWeight = FontWeight.ExtraBold,
             color = pal.txt
         )
         Text(
-            text = "${locNum(vm.lang, jd)} ${jalaliMonthNames[(jm - 1).coerceIn(0, 11)]} ${locNum(vm.lang, jy)} • $kurdishText • $gregText",
+            text = "${locNum(vm.lang, jd)} ${jalaliMonth(vm.lang, jm)} ${locYear(vm.lang, jy)} • $kurdishText • $gregText",
             fontSize = 12.sp,
             color = pal.sec
         )
@@ -1170,7 +1233,7 @@ private fun SelectedDayDetailCard(
                     }
                     vm.weatherInfo?.let { w ->
                         appendLine()
-                        append("🌤️ ${vm.city}: ${locNum(vm.lang, w.temp.roundToInt())}° • ${weatherLabel(w.code, vm.lang)}")
+                        append("🌤️ ${OccasionsCatalog.translateCity(vm.city, vm.lang)}: ${locNum(vm.lang, w.temp.roundToInt())}° • ${weatherLabel(w.code, vm.lang)}")
                     }
                 }
                 val send = Intent(Intent.ACTION_SEND).apply {
@@ -1366,7 +1429,7 @@ private fun SmartCountdownsCard(
                 id = null,
                 emoji = "🍉",
                 title = tr(vm.lang, "شب یلدا (چله)", "شەوی یەڵدا", "Yalda Night"),
-                subtitle = "${locNum(vm.lang, 30)} ${jalaliMonth(vm.lang, 9)} ${locNum(vm.lang, yaldaYear)}",
+                subtitle = "${locNum(vm.lang, 30)} ${jalaliMonth(vm.lang, 9)} ${locYear(vm.lang, yaldaYear)}",
                 daysLeft = daysToYalda,
                 progress = (1f - (daysToYalda / 120f)).coerceIn(0.08f, 1f),
                 jy = yaldaYear,
@@ -1382,7 +1445,7 @@ private fun SmartCountdownsCard(
             id = null,
             emoji = "🌸",
             title = tr(vm.lang, "تحویل سال نو و نوروز", "نەورۆز و ساڵی نوێ", "Nowruz New Year"),
-            subtitle = "${locNum(vm.lang, 1)} ${jalaliMonth(vm.lang, 1)} ${locNum(vm.lang, nowruzYear)}",
+            subtitle = "${locNum(vm.lang, 1)} ${jalaliMonth(vm.lang, 1)} ${locYear(vm.lang, nowruzYear)}",
             daysLeft = dNowruz,
             progress = (1f - (dNowruz / 365f)).coerceIn(0.06f, 1f),
             jy = nowruzYear,
@@ -1419,7 +1482,7 @@ private fun SmartCountdownsCard(
                 id = c.id,
                 emoji = c.emoji,
                 title = c.title,
-                subtitle = "${locNum(vm.lang, c.jd)} ${jalaliMonth(vm.lang, c.jm)} ${locNum(vm.lang, c.jy)}",
+                subtitle = "${locNum(vm.lang, c.jd)} ${jalaliMonth(vm.lang, c.jm)} ${locYear(vm.lang, c.jy)}",
                 daysLeft = diff,
                 progress = (1f - (diff / 90f)).coerceIn(0.1f, 1f),
                 jy = c.jy,

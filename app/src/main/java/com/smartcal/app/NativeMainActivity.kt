@@ -1,6 +1,8 @@
 package com.smartcal.app
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.util.Log
 import android.os.Build
 import android.os.Bundle
@@ -47,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -167,7 +170,8 @@ fun SmartCalNativeRoot(
     MaterialTheme(colorScheme = colorScheme, typography = appTypography) {
         CompositionLocalProvider(
             LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
-            LocalDensity provides Density(LocalDensity.current.density, vm.fontPct / 100f)
+            LocalDensity provides Density(LocalDensity.current.density, vm.fontPct / 100f),
+            LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = font)
         ) {
             if (!vm.isPinUnlocked) {
                 PinLockOverlay(vm = vm, pal = pal)
@@ -178,6 +182,7 @@ fun SmartCalNativeRoot(
     }
 }
 
+@android.annotation.SuppressLint("UnsafeIntentLaunch", "QueryPermissionsNeeded")
 @Composable
 private fun SmartCalMainShell(
     vm: SmartCalViewModel,
@@ -185,6 +190,7 @@ private fun SmartCalMainShell(
     isRtl: Boolean
 ) {
     val view = LocalView.current
+    val ctx = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) } // 0=Cal, 1=Market, 2=Fal, 3=Notes
     var activeSheet by rememberSaveable { mutableStateOf<String?>(null) }
     var toolsInitialTab by rememberSaveable { mutableIntStateOf(0) }
@@ -361,6 +367,55 @@ private fun SmartCalMainShell(
                             icon = WebIcon.SETTINGS,
                             bar = true
                         ) { activeSheet = "settings" }
+                    }
+                }
+
+                // In-app update banner (GitHub Releases, gentle, dismissible)
+                val upd = vm.updateInfo
+                if (upd != null && upd.version != vm.updateDismissedVersion) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 10.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(pal.priBg)
+                            .border(1.dp, pal.pri.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "✨ ${tr(vm.lang, "نسخه جدید تقویم هوشمند", "وەشانی نوێ", "New SmartCal version")} v${locDigits(vm.lang, upd.version)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = pal.txt
+                            )
+                            Text(
+                                text = tr(
+                                    vm.lang,
+                                    "نسخه فعلی شما v${locDigits(vm.lang, vm.currentVersion)} است",
+                                    "وەشانی ئێستا v${locDigits(vm.lang, vm.currentVersion)}",
+                                    "You are on v${vm.currentVersion}"
+                                ),
+                                fontSize = 11.5.sp,
+                                color = pal.sec
+                            )
+                        }
+                        IBnt(
+                            pal = pal,
+                            text = tr(vm.lang, "دانلود", "داگرتن", "Download"),
+                            primary = true,
+                            icon = WebIcon.DOWNLOAD
+                        ) {
+                            try {
+                                val url = upd.apkUrl.ifBlank { upd.releaseUrl }
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            } catch (e: Exception) {
+                                Log.w("SmartCal", "open update url failed", e)
+                            }
+                        }
+                        IBnt(pal = pal, text = "", icon = WebIcon.X) { vm.dismissUpdate() }
                     }
                 }
 
